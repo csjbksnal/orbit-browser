@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
     TextView tabCount, hdrN, hdrP, empty;
     EditText bar;
     ProgressBar pb;
-    boolean swShown = false, swPriv = false;
+    boolean swShown = false, swPriv = false, animCards = false;
     SharedPreferences sp;
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -183,11 +183,11 @@ public class MainActivity extends Activity {
         hdrN = new TextView(this);
         hdrN.setTextSize(18);
         hdrN.setPadding(dp(14), dp(8), dp(14), dp(8));
-        hdrN.setOnClickListener(v -> { swPriv = false; refreshSwitcher(); });
+        hdrN.setOnClickListener(v -> { swPriv = false; animCards = true; refreshSwitcher(); });
         hdrP = new TextView(this);
         hdrP.setTextSize(18);
         hdrP.setPadding(dp(14), dp(8), dp(14), dp(8));
-        hdrP.setOnClickListener(v -> { swPriv = true; refreshSwitcher(); });
+        hdrP.setOnClickListener(v -> { swPriv = true; animCards = true; refreshSwitcher(); });
         hdr.addView(hdrN);
         hdr.addView(hdrP);
         switcher.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
@@ -263,7 +263,7 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(WebView v, int p) {
                 if (t != cur) return;
-                pb.setProgress(p);
+                android.animation.ObjectAnimator.ofInt(pb, "progress", p).setDuration(200).start();
                 pb.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
             }
             @Override
@@ -291,6 +291,8 @@ public class MainActivity extends Activity {
         if (t.web.getParent() != null) ((ViewGroup) t.web.getParent()).removeView(t.web);
         content.removeAllViews();
         content.addView(t.web, new FrameLayout.LayoutParams(-1, -1));
+        t.web.setAlpha(0f);
+        t.web.animate().alpha(1f).setDuration(160).start();
         bar.clearFocus();
         bar.setText(label(t.url));
         pb.setVisibility(View.GONE);
@@ -351,14 +353,25 @@ public class MainActivity extends Activity {
         capture(cur);
         swPriv = priv;
         swShown = true;
+        switcher.animate().cancel();
+        switcher.setAlpha(0f);
+        switcher.setScaleX(0.94f);
+        switcher.setScaleY(0.94f);
         switcher.setVisibility(View.VISIBLE);
+        animCards = true;
         refreshSwitcher();
+        switcher.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
     }
 
     void hideSwitcher() {
         swShown = false;
-        switcher.setVisibility(View.GONE);
         updateSecure();
+        if (switcher.getVisibility() != View.VISIBLE) return;
+        switcher.animate().cancel();
+        switcher.animate().alpha(0f).scaleX(1.04f).scaleY(1.04f).setDuration(180)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .withEndAction(() -> { if (!swShown) switcher.setVisibility(View.GONE); }).start();
     }
 
     void refreshSwitcher() {
@@ -380,9 +393,19 @@ public class MainActivity extends Activity {
             lp.width = w;
             lp.height = -2;
             lp.setMargins(dp(6), dp(6), dp(6), dp(6));
-            grid.addView(card(t), lp);
+            View cv = card(t);
+            grid.addView(cv, lp);
+            if (animCards) {
+                cv.setAlpha(0f);
+                cv.setScaleX(0.9f);
+                cv.setScaleY(0.9f);
+                cv.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setStartDelay(40L * Math.min(count, 8)).setDuration(240)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+            }
             count++;
         }
+        animCards = false;
         empty.setText(count == 0 ? (swPriv ? "Нет приватных вкладок\nНажми +" : "Нет вкладок\nНажми +") : "");
         updateSecure();
     }
@@ -407,7 +430,12 @@ public class MainActivity extends Activity {
         x.setTextColor(Color.WHITE);
         x.setTextSize(16);
         x.setPadding(dp(10), dp(6), dp(4), dp(6));
-        x.setOnClickListener(v -> { closeTab(t); refreshSwitcher(); });
+        x.setOnClickListener(v -> {
+            x.setClickable(false);
+            c.setClickable(false);
+            c.animate().alpha(0f).scaleX(0.8f).scaleY(0.8f).setDuration(180)
+                    .withEndAction(() -> { closeTab(t); refreshSwitcher(); }).start();
+        });
         row.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
         row.addView(x, new LinearLayout.LayoutParams(-2, -2));
         c.addView(row, new LinearLayout.LayoutParams(-1, -2));
