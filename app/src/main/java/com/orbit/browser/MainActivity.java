@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
         String title = "Новая вкладка";
         boolean priv;
         Bitmap thumb;
+        boolean desktop;
     }
 
     ArrayList<Tab> tabs = new ArrayList<>();
@@ -149,6 +150,7 @@ public class MainActivity extends Activity {
             else bar.setText(label(cur.url));
         });
         top.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        topBar = top;
         browser.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
         pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -160,11 +162,13 @@ public class MainActivity extends Activity {
         content = new FrameLayout(this);
         browser.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
 
+        buildFind();
+        browser.addView(findBar, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout nav = new LinearLayout(this);
         nav.setBackgroundColor(PANEL);
         nav.addView(btn("‹", v -> { if (cur.web.canGoBack()) cur.web.goBack(); }), new LinearLayout.LayoutParams(0, -1, 1f));
         nav.addView(btn("›", v -> { if (cur.web.canGoForward()) cur.web.goForward(); }), new LinearLayout.LayoutParams(0, -1, 1f));
-        nav.addView(btn("+", v -> newTabAndShow(false)), new LinearLayout.LayoutParams(0, -1, 1f));
+        nav.addView(btn("🔍", v -> focusBar()), new LinearLayout.LayoutParams(0, -1, 1f));
         LinearLayout holder = new LinearLayout(this);
         holder.setGravity(Gravity.CENTER);
         holder.setOnClickListener(v -> showSwitcher(cur.priv));
@@ -178,6 +182,7 @@ public class MainActivity extends Activity {
         holder.addView(tabCount, new LinearLayout.LayoutParams(dp(30), dp(30)));
         nav.addView(holder, new LinearLayout.LayoutParams(0, -1, 1f));
         nav.addView(btn("⋮", v -> menu()), new LinearLayout.LayoutParams(0, -1, 1f));
+        navBar = nav;
         browser.addView(nav, new LinearLayout.LayoutParams(-1, dp(54)));
 
         rootFrame.addView(browser, new FrameLayout.LayoutParams(-1, -1));
@@ -270,6 +275,12 @@ public class MainActivity extends Activity {
                 return !("http".equals(sc) || "https".equals(sc));
             }
             @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                if (sp.getBoolean("ads", true) && isAd(r.getUrl().getHost()))
+                    return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                return null;
+            }
+            @Override
             public void onPageStarted(WebView v, String u, Bitmap f) {
                 if (u != null && u.startsWith("https://orbit.start")) u = "";
                 t.url = u;
@@ -277,6 +288,7 @@ public class MainActivity extends Activity {
             }
             @Override
             public void onPageFinished(WebView v, String u) {
+                if (sp.getBoolean("night", false) && t.url != null && !t.url.isEmpty()) v.evaluateJavascript(nightJs(true), null);
                 String ti = v.getTitle();
                 if (ti != null && !ti.isEmpty()) t.title = ti;
             }
@@ -284,6 +296,7 @@ public class MainActivity extends Activity {
         t.web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView v, int p) {
+                if (p > 15 && t.url != null && !t.url.isEmpty() && sp.getBoolean("night", false)) v.evaluateJavascript(nightJs(true), null);
                 if (t != cur) return;
                 android.animation.ObjectAnimator.ofInt(pb, "progress", p).setDuration(200).start();
                 pb.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
@@ -323,6 +336,7 @@ public class MainActivity extends Activity {
     }
 
     void select(Tab t) {
+        hideFind();
         if (cur != null && cur != t) capture(cur);
         attach(t);
         applyMode();
@@ -531,7 +545,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    void start(Tab t) {
+    void startOld(Tab t) {
         t.title = "Новая вкладка";
         t.url = "";
         boolean p = t.priv;
@@ -1255,6 +1269,493 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    
+    static final String DESK_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+    static final String[] ADH = {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+            "adnxs.com", "taboola.com", "outbrain.com", "criteo.com", "criteo.net", "adsrvr.org", "pubmatic.com",
+            "rubiconproject.com", "openx.net", "amazon-adsystem.com", "popads.net", "propellerads.com", "exoclick.com",
+            "mgid.com", "adform.net", "moatads.com", "scorecardresearch.com", "yandexadexchange.net", "an.yandex.ru",
+            "adfox.ru", "ad.mail.ru", "smartadserver.com", "teads.tv", "casalemedia.com", "3lift.com", "revcontent.com", "adcolony.com"};
+
+    boolean full = false;
+    View topBar, navBar;
+    LinearLayout findBar;
+    EditText findIn;
+    TextView findCnt;
+
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    boolean isAd(String host) {
+        if (host == null) return false;
+        for (String a : ADH) if (host.equals(a) || host.endsWith("." + a)) return true;
+        return false;
+    }
+
+    String nightJs(boolean on) {
+        String css = "html{filter:invert(1) hue-rotate(180deg)!important;background:#fff}img,video,picture,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important}";
+        return "(function(){try{var e=document.getElementById('orbit-night');"
+                + (on ? "if(!e){e=document.createElement('style');e.id='orbit-night';e.textContent='" + css + "';document.documentElement.appendChild(e);}" : "if(e)e.remove();")
+                + "}catch(x){}})()";
+    }
+
+    void applyTab(Tab t) {
+        WebSettings st = t.web.getSettings();
+        boolean eco = sp.getBoolean("eco", false);
+        st.setBlockNetworkImage(eco);
+        st.setLoadsImagesAutomatically(!eco);
+        st.setTextZoom(sp.getInt("zoom", 100));
+        st.setUserAgentString(t.desktop ? DESK_UA : null);
+        st.setUseWideViewPort(t.desktop);
+        st.setLoadWithOverviewMode(t.desktop);
+    }
+
+    void focusBar() {
+        bar.requestFocus();
+        bar.post(() -> ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(bar, 0));
+    }
+
+    void toggleFull() {
+        full = !full;
+        topBar.setVisibility(full ? View.GONE : View.VISIBLE);
+        navBar.setVisibility(full ? View.GONE : View.VISIBLE);
+        if (full) hideFind();
+        getWindow().getDecorView().setSystemUiVisibility(full
+                ? (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                : View.SYSTEM_UI_FLAG_VISIBLE);
+        if (full) toast("Нажми «Назад», чтобы выйти из полного экрана");
+    }
+
+    void buildFind() {
+        findBar = new LinearLayout(this);
+        findBar.setGravity(Gravity.CENTER_VERTICAL);
+        findBar.setBackgroundColor(PANEL);
+        findBar.setPadding(dp(12), dp(6), dp(6), dp(6));
+        findBar.setVisibility(View.GONE);
+        findIn = new EditText(this);
+        findIn.setSingleLine(true);
+        findIn.setHint("Найти на странице");
+        findIn.setTextColor(Color.WHITE);
+        findIn.setHintTextColor(0xFF8A8FA3);
+        findIn.setTextSize(15);
+        findIn.setBackground(pill(FIELD, 20));
+        findIn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        findIn.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int c) { }
+            public void onTextChanged(CharSequence x, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable x) {
+                if (cur == null) return;
+                if (x.length() == 0) { cur.web.clearMatches(); findCnt.setText(""); }
+                else cur.web.findAllAsync(x.toString());
+            }
+        });
+        findCnt = new TextView(this);
+        findCnt.setTextColor(0xFF8A8FA3);
+        findCnt.setTextSize(13);
+        findCnt.setPadding(dp(8), 0, dp(4), 0);
+        TextView up = btn("▲", v -> { if (cur != null) cur.web.findNext(false); });
+        TextView dn = btn("▼", v -> { if (cur != null) cur.web.findNext(true); });
+        TextView cl = btn("✕", v -> hideFind());
+        up.setTextSize(16); dn.setTextSize(16); cl.setTextSize(16);
+        findBar.addView(findIn, new LinearLayout.LayoutParams(0, -2, 1f));
+        findBar.addView(findCnt);
+        findBar.addView(up, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        findBar.addView(dn, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        findBar.addView(cl, new LinearLayout.LayoutParams(dp(42), dp(42)));
+    }
+
+    void showFind() {
+        if (cur.url == null || cur.url.isEmpty()) { toast("Сначала открой страницу"); return; }
+        findBar.setVisibility(View.VISIBLE);
+        findBar.setAlpha(0f);
+        findBar.animate().alpha(1f).setDuration(180).start();
+        cur.web.setFindListener((i, n, d) -> findCnt.setText(n == 0 ? "0" : (i + 1) + "/" + n));
+        findIn.setText("");
+        findIn.requestFocus();
+        findIn.post(() -> ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(findIn, 0));
+    }
+
+    void hideFind() {
+        if (findBar == null || findBar.getVisibility() != View.VISIBLE) return;
+        findBar.setVisibility(View.GONE);
+        if (cur != null) cur.web.clearMatches();
+        android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        imm.hideSoftInputFromWindow(findIn.getWindowToken(), 0);
+    }
+
+    java.util.ArrayList<String[]> bms() {
+        java.util.ArrayList<String[]> l = new java.util.ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(sp.getString("bm", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                l.add(new String[]{o.getString("t"), o.getString("u")});
+            }
+        } catch (Exception e) { }
+        return l;
+    }
+
+    void saveBms(java.util.ArrayList<String[]> l) {
+        try {
+            JSONArray a = new JSONArray();
+            for (String[] b : l) {
+                JSONObject o = new JSONObject();
+                o.put("t", b[0]);
+                o.put("u", b[1]);
+                a.put(o);
+            }
+            sp.edit().putString("bm", a.toString()).apply();
+        } catch (Exception e) { }
+    }
+
+    void addBookmark() {
+        if (cur.priv) { toast("В приватной вкладке закладки не сохраняются"); return; }
+        if (cur.url == null || cur.url.isEmpty()) { toast("Сначала открой страницу"); return; }
+        java.util.ArrayList<String[]> l = bms();
+        for (String[] b : l) if (b[1].equals(cur.url)) { toast("Уже в закладках"); return; }
+        l.add(0, new String[]{cur.title, cur.url});
+        saveBms(l);
+        toast("Добавлено в закладки");
+    }
+
+    void shareUrl() {
+        if (cur.url == null || cur.url.isEmpty()) { toast("Сначала открой страницу"); return; }
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, cur.url);
+        startActivity(Intent.createChooser(i, "Поделиться"));
+    }
+
+    void savePdf() {
+        if (cur.url == null || cur.url.isEmpty()) { toast("Сначала открой страницу"); return; }
+        try {
+            android.print.PrintManager pm = (android.print.PrintManager) getSystemService(PRINT_SERVICE);
+            String nm = cur.title.isEmpty() ? "page" : cur.title;
+            pm.print(nm, cur.web.createPrintDocumentAdapter(nm), new android.print.PrintAttributes.Builder().build());
+            toast("Выбери «Сохранить как PDF»");
+        } catch (Exception e) { toast("Не удалось создать PDF"); }
+    }
+
+    void shot() {
+        if (cur.priv) { toast("В приватной вкладке снимки запрещены"); return; }
+        if (Build.VERSION.SDK_INT < 29) { toast("Снимки работают на Android 10+"); return; }
+        try {
+            int w = cur.web.getWidth(), h = cur.web.getHeight();
+            if (w == 0 || h == 0) return;
+            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            cur.web.draw(new Canvas(b));
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "OrBit_" + System.currentTimeMillis() + ".png");
+            cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png");
+            cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/OrBit");
+            Uri u = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+            OutputStream o = getContentResolver().openOutputStream(u);
+            b.compress(Bitmap.CompressFormat.PNG, 100, o);
+            o.close();
+            toast("Снимок сохранён: Pictures/OrBit");
+        } catch (Exception e) { toast("Не удалось сделать снимок"); }
+    }
+
+    android.app.Dialog sheet(View content) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(content, new ViewGroup.LayoutParams(-1, -2));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(cur != null && cur.priv ? PBG : PANEL);
+        g.setCornerRadii(new float[]{dp(26), dp(26), dp(26), dp(26), 0, 0, 0, 0});
+        sv.setBackground(g);
+        sv.setPadding(dp(14), dp(18), dp(14), dp(14));
+        d.setContentView(sv);
+        android.view.Window w = d.getWindow();
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        w.setLayout(-1, -2);
+        w.setGravity(Gravity.BOTTOM);
+        w.setWindowAnimations(android.R.style.Animation_InputMethod);
+        if (cur != null && cur.priv) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        return d;
+    }
+
+    TextView gray(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextColor(0xFF8A8FA3);
+        t.setTextSize(14);
+        return t;
+    }
+
+    LinearLayout mrow(String ic, String text, View right, View.OnClickListener l) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(8), dp(13), dp(8), dp(13));
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
+        r.setBackgroundResource(tv.resourceId);
+        TextView i = new TextView(this);
+        i.setText(ic);
+        i.setTextSize(19);
+        i.setGravity(Gravity.CENTER);
+        i.setTextColor(0xFFB8BDD0);
+        r.addView(i, new LinearLayout.LayoutParams(dp(40), -2));
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(16);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (right != null) r.addView(right, new LinearLayout.LayoutParams(-2, -2));
+        r.setOnClickListener(l);
+        return r;
+    }
+
+    TextView pillBtn(String t, View.OnClickListener l) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextColor(Color.WHITE);
+        v.setTextSize(15);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(pill(FIELD, 26));
+        v.setOnClickListener(l);
+        return v;
+    }
+
+    void toggle(String key, boolean def) {
+        boolean now = !sp.getBoolean(key, def);
+        if (key.equals("tor")) { wipe(); setTor(now); return; }
+        sp.edit().putBoolean(key, now).apply();
+        applyMode();
+        if (key.equals("night")) {
+            for (Tab t : tabs) if (t.url != null && !t.url.isEmpty()) t.web.evaluateJavascript(nightJs(now), null);
+        } else if (cur.url != null && !cur.url.isEmpty()) {
+            cur.web.reload();
+        }
+    }
+
+    View tile(String ic, String label, final String key, final boolean def) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        final TextView b = new TextView(this);
+        b.setText(ic);
+        b.setTextSize(22);
+        b.setGravity(Gravity.CENTER);
+        final TextView st = new TextView(this);
+        st.setTextSize(11);
+        st.setGravity(Gravity.CENTER);
+        TextView lb = new TextView(this);
+        lb.setText(label);
+        lb.setTextSize(12);
+        lb.setTextColor(Color.WHITE);
+        lb.setGravity(Gravity.CENTER);
+        lb.setSingleLine(true);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(64), dp(54));
+        bp.topMargin = dp(4);
+        c.addView(b, bp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.topMargin = dp(6);
+        c.addView(lb, lp);
+        c.addView(st, new LinearLayout.LayoutParams(-2, -2));
+        final Runnable upd = () -> {
+            boolean on = sp.getBoolean(key, def);
+            b.setBackground(pill(on ? ACC : FIELD, 18));
+            st.setText(on ? "Вкл." : "Выкл.");
+            st.setTextColor(on ? ACC : 0xFF8A8FA3);
+        };
+        upd.run();
+        c.setOnClickListener(v -> {
+            toggle(key, def);
+            upd.run();
+            v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80)
+                    .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
+        });
+        return c;
+    }
+
+    void menu() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog dlg = sheet(box);
+        LinearLayout tiles = new LinearLayout(this);
+        tiles.addView(tile("🧅", "Tor", "tor", false), new LinearLayout.LayoutParams(0, -2, 1f));
+        tiles.addView(tile("🍃", "Экономия", "eco", false), new LinearLayout.LayoutParams(0, -2, 1f));
+        tiles.addView(tile("🛡", "Реклама", "ads", true), new LinearLayout.LayoutParams(0, -2, 1f));
+        tiles.addView(tile("🌙", "Ночной", "night", false), new LinearLayout.LayoutParams(0, -2, 1f));
+        box.addView(tiles);
+        LinearLayout two = new LinearLayout(this);
+        LinearLayout.LayoutParams a1 = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        a1.setMargins(dp(4), dp(18), dp(4), dp(6));
+        LinearLayout.LayoutParams a2 = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        a2.setMargins(dp(4), dp(18), dp(4), dp(6));
+        two.addView(pillBtn("⭐  Закладки", v -> { dlg.dismiss(); bookmarksDialog(); }), a1);
+        two.addView(pillBtn("⬇  Загрузки", v -> { dlg.dismiss(); showDownloads(); }), a2);
+        box.addView(two);
+        View dv = new View(this);
+        dv.setBackgroundColor(0xFF2A2F40);
+        LinearLayout.LayoutParams dvp = new LinearLayout.LayoutParams(-1, dp(1));
+        dvp.setMargins(dp(8), dp(8), dp(8), dp(4));
+        box.addView(dv, dvp);
+
+        box.addView(mrow("🔄", "Обновить", null, v -> {
+            dlg.dismiss();
+            if (cur.url == null || cur.url.isEmpty()) start(cur); else cur.web.reload();
+        }));
+        box.addView(mrow("📤", "Поделиться", null, v -> { dlg.dismiss(); shareUrl(); }));
+        box.addView(mrow("⭐", "Добавить в закладки", null, v -> { dlg.dismiss(); addBookmark(); }));
+        box.addView(mrow("🔎", "Найти на странице", null, v -> { dlg.dismiss(); showFind(); }));
+        final android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(cur.desktop);
+        sw.setClickable(false);
+        box.addView(mrow("🖥", "Версия для ПК", sw, v -> {
+            cur.desktop = !cur.desktop;
+            sw.setChecked(cur.desktop);
+            applyTab(cur);
+            if (cur.url != null && !cur.url.isEmpty()) cur.web.reload();
+        }));
+        box.addView(mrow("🔍", "Масштаб", gray(sp.getInt("zoom", 100) + "%"), v -> { dlg.dismiss(); zoomDialog(); }));
+        box.addView(mrow("📄", "Сохранить как PDF", null, v -> { dlg.dismiss(); savePdf(); }));
+        box.addView(mrow("📷", "Сделать снимок", null, v -> { dlg.dismiss(); shot(); }));
+        box.addView(mrow("📱", "Полноэкранный режим", null, v -> { dlg.dismiss(); toggleFull(); }));
+        box.addView(mrow("🕶", "Новая приватная вкладка", null, v -> { dlg.dismiss(); newTabAndShow(true); }));
+        box.addView(mrow("🍪", "Куки", null, v -> { dlg.dismiss(); cookieDialog(); }));
+        box.addView(mrow("🌍", "Поисковик", gray(ENG[sp.getInt("eng", 0)]), v -> { dlg.dismiss(); engineDialog(); }));
+        box.addView(mrow("🧹", "Очистить все данные", null, v -> {
+            dlg.dismiss();
+            wipe();
+            sp.edit().remove("recent").apply();
+            toast("Очищено");
+        }));
+        dlg.show();
+    }
+
+    void zoomDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog d = sheet(box);
+        TextView ti = new TextView(this);
+        ti.setText("Масштаб");
+        ti.setTextColor(Color.WHITE);
+        ti.setTextSize(20);
+        ti.setPadding(dp(8), 0, 0, dp(8));
+        box.addView(ti);
+        int[] zs = {75, 90, 100, 110, 125, 150, 175, 200};
+        int curz = sp.getInt("zoom", 100);
+        for (final int z : zs) {
+            TextView mark = new TextView(this);
+            mark.setText(z == curz ? "✓" : "");
+            mark.setTextColor(ACC);
+            mark.setTextSize(18);
+            box.addView(mrow("", z + "%", mark, v -> {
+                sp.edit().putInt("zoom", z).apply();
+                applyMode();
+                d.dismiss();
+            }));
+        }
+        d.show();
+    }
+
+    void bookmarksDialog() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog d = sheet(box);
+        TextView ti = new TextView(this);
+        ti.setText("Закладки");
+        ti.setTextColor(Color.WHITE);
+        ti.setTextSize(20);
+        ti.setPadding(dp(8), 0, 0, dp(8));
+        box.addView(ti);
+        java.util.ArrayList<String[]> l = bms();
+        if (l.isEmpty()) {
+            TextView e = gray("Пока пусто.\nМеню → Добавить в закладки");
+            e.setGravity(Gravity.CENTER);
+            e.setPadding(0, dp(30), 0, dp(30));
+            box.addView(e);
+        }
+        for (final String[] b : l) {
+            TextView x = new TextView(this);
+            x.setText("✕");
+            x.setTextColor(0xFF8A8FA3);
+            x.setTextSize(16);
+            x.setPadding(dp(14), dp(6), dp(6), dp(6));
+            x.setOnClickListener(v -> {
+                java.util.ArrayList<String[]> n = bms();
+                for (int i = n.size() - 1; i >= 0; i--) if (n.get(i)[1].equals(b[1])) n.remove(i);
+                saveBms(n);
+                d.dismiss();
+                bookmarksDialog();
+            });
+            box.addView(mrow("★", b[0].isEmpty() ? label(b[1]) : b[0], x, v -> { d.dismiss(); cur.web.loadUrl(b[1]); }));
+        }
+        d.show();
+    }
+
+    String dial(String title, String url, int i) {
+        String l = title.isEmpty() ? "?" : new String(Character.toChars(title.codePointAt(0))).toUpperCase();
+        int hue = Math.abs(title.hashCode() % 360);
+        return "<a class=\"k a\" style=\"animation-delay:" + (120 + i * 35) + "ms\" href=\"" + esc(url)
+                + "\"><i style=\"background:hsl(" + hue + ",50%,42%)\">" + esc(l) + "</i><b>" + esc(title) + "</b></a>";
+    }
+
+    void start(Tab t) {
+        t.title = "Новая вкладка";
+        t.url = "";
+        boolean p = t.priv;
+        StringBuilder h = new StringBuilder();
+        h.append("<!doctype html><html><head><meta charset=utf-8>");
+        h.append("<meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Новая вкладка</title><style>");
+        h.append("*{-webkit-tap-highlight-color:transparent}");
+        h.append("body{margin:0;min-height:100vh;box-sizing:border-box;padding:26px 18px 40px;color:#e8eaf0;font:16px system-ui,sans-serif;background:");
+        h.append(p ? "linear-gradient(170deg,#0d0816,#241838)" : "linear-gradient(170deg,#101114,#1b1d27 55%,#161a2e)");
+        h.append("}@keyframes f{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}");
+        h.append(".a{animation:f .5s cubic-bezier(.2,.7,.2,1) both}");
+        h.append(".lg{display:flex;align-items:center;justify-content:center;gap:12px;margin:6px 0 22px}");
+        h.append(".pl{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#8fb0ff,#b38cff);position:relative;box-shadow:0 0 24px #6c8cff88}");
+        h.append(".pl:after{content:'';position:absolute;left:-9px;right:-9px;top:12px;height:8px;border:2px solid #ffffffaa;border-radius:50%;transform:rotate(-20deg)}");
+        h.append("h1{font-size:24px;margin:0;letter-spacing:1px;font-weight:600}");
+        h.append(".q{width:100%;box-sizing:border-box;padding:15px 22px;border-radius:30px;border:0;background:#ffffff1c;color:#fff;font-size:17px;outline:none;transition:background .2s,box-shadow .2s}");
+        h.append(".q:focus{background:#ffffff26;box-shadow:0 0 0 2px #6c8cff88}");
+        h.append(".s{margin:30px 6px 10px;color:#8a8fa3;font-size:14px;display:flex;justify-content:space-between}.s a{color:#8fb0ff;text-decoration:none}");
+        h.append(".g{display:grid;grid-template-columns:repeat(4,1fr);gap:20px 4px;margin-top:28px}");
+        h.append(".k{display:flex;flex-direction:column;align-items:center;min-width:0;text-decoration:none;color:#e8eaf0;font-size:12px}");
+        h.append(".k i{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:600 24px system-ui;font-style:normal;color:#fff;box-shadow:0 6px 16px #0007;transition:transform .18s}");
+        h.append(".k:active i{transform:scale(.9)}");
+        h.append(".k b{margin-top:8px;font-weight:400;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
+        h.append(".r{display:flex;align-items:center;margin:6px 0}.t{flex:1;min-width:0;padding:13px 16px;background:#ffffff12;border-radius:16px;color:#e8eaf0;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
+        h.append(".x{padding:12px 14px;color:#8a8fa3;text-decoration:none}.n{color:#8a8fa3;text-align:center;margin-top:30px;line-height:1.5}");
+        h.append("</style></head><body>");
+        h.append("<div class=\"lg a\"><div class=pl></div><h1>OrBit</h1></div>");
+        h.append("<form class=a style=\"animation-delay:60ms\" action=\"orbit://s/\" method=get><input class=q name=q placeholder=\"Поиск или адрес\" autocomplete=off></form>");
+        h.append("<div class=g>");
+        String[][] sites = {{"Google", "https://www.google.com"}, {"YouTube", "https://www.youtube.com"},
+                {"Wikipedia", "https://wikipedia.org"}, {"GitHub", "https://github.com"}};
+        int n = 0;
+        for (String[] d : sites) h.append(dial(d[0], d[1], n++));
+        if (!p) {
+            for (String[] b : bms()) {
+                if (n >= 12) break;
+                h.append(dial(b[0].isEmpty() ? label(b[1]) : b[0], b[1], n++));
+            }
+        }
+        h.append("</div>");
+        if (p) {
+            h.append("<p class=n>Приватная вкладка<br>Запросы не сохраняются, куки стираются при закрытии.</p>");
+        } else {
+            java.util.List<String> rs = recents();
+            if (rs.isEmpty()) {
+                h.append("<p class=n>Здесь появятся твои последние запросы.</p>");
+            } else {
+                h.append("<div class=s><span>Недавние запросы</span><a href=\"orbit://c/\">очистить</a></div>");
+                for (int i = 0; i < rs.size(); i++) {
+                    String q = rs.get(i);
+                    h.append("<div class=r><a class=t href=\"orbit://s/?q=").append(Uri.encode(q)).append("\">")
+                            .append(esc(q)).append("</a><a class=x href=\"orbit://d/?i=").append(i).append("\">✕</a></div>");
+                }
+            }
+        }
+        h.append("</body></html>");
+        t.web.loadDataWithBaseURL("https://orbit.start/", h.toString(), "text/html", "utf-8", null);
+    }
+
     String home() { return HOME[sp.getInt("eng", 0)]; }
 
     String label(String u) {
@@ -1268,6 +1769,7 @@ public class MainActivity extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(!sp.getBoolean("all", false));
         for (Tab t : tabs) cm.setAcceptThirdPartyCookies(t.web, !sp.getBoolean("third", true));
+        for (Tab tt : tabs) applyTab(tt);
         bar.setImeOptions(EditorInfo.IME_ACTION_GO | (cur.priv ? 0x1000000 : 0));
         bar.setBackground(pill(cur.priv ? PFIELD : FIELD, 24));
         updateSecure();
@@ -1301,7 +1803,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    void menu() {
+    void menuOld() {
         final boolean tor = sp.getBoolean("tor", false);
         String[] items = {
                 "Новая приватная вкладка",
@@ -1361,7 +1863,9 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (dlShown) hideDownloads();
+        if (full) toggleFull();
+        else if (findBar.getVisibility() == View.VISIBLE) hideFind();
+        else if (dlShown) hideDownloads();
         else if (swShown) hideSwitcher();
         else if (cur.web.canGoBack()) cur.web.goBack();
         else if (tabs.size() > 1) closeTab(cur);
