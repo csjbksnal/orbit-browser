@@ -39,6 +39,26 @@ import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.DocumentsContract;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
+import android.webkit.URLUtil;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.ArrayList;
 
 public class MainActivity extends Activity {
@@ -163,6 +183,8 @@ public class MainActivity extends Activity {
         rootFrame.addView(browser, new FrameLayout.LayoutParams(-1, -1));
         buildSwitcher();
         rootFrame.addView(switcher, new FrameLayout.LayoutParams(-1, -1));
+        buildDownloads();
+        rootFrame.addView(dlView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(rootFrame);
 
         cur = createTab(false);
@@ -271,6 +293,7 @@ public class MainActivity extends Activity {
                 if (ti != null && !ti.isEmpty()) t.title = ti;
             }
         });
+        t.web.setDownloadListener((u, ua, cd, mime, len) -> askDownload(u, ua, cd, mime, len, t.priv, null));
         tabs.add(t);
         return t;
     }
@@ -552,6 +575,467 @@ public class MainActivity extends Activity {
         t.web.loadDataWithBaseURL("https://orbit.start/", h.toString(), "text/html", "utf-8", null);
     }
 
+    
+    static class Dl {
+        String url, ua, cookie, mime, name, err;
+        boolean priv, finalDone;
+        Uri file;
+        volatile long done, total;
+        volatile int state;
+        volatile boolean cancel;
+        long lastBytes, lastTime;
+        float speed;
+        int nid;
+        LinearLayout row;
+        TextView nameV, infoV, a1, a2, a3;
+        ProgressBar bar;
+    }
+
+    ArrayList<Dl> dls = new ArrayList<>();
+    LinearLayout dlView, dlList;
+    TextView dlEmpty, dlDir;
+    boolean dlShown = false;
+    Object[] pend;
+    int nidCounter = 100, tick = 0;
+    final Handler hnd = new Handler(Looper.getMainLooper());
+
+    final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            tick++;
+            boolean again = false;
+            long now = System.currentTimeMillis();
+            for (Dl d : new ArrayList<>(dls)) {
+                if (d.state == 0) {
+                    again = true;
+                    float dt = Math.max(0.1f, (now - d.lastTime) / 1000f);
+                    float inst = (d.done - d.lastBytes) / dt;
+                    d.speed = d.speed == 0 ? inst : d.speed * 0.7f + inst * 0.3f;
+                    d.lastBytes = d.done;
+                    d.lastTime = now;
+                    refreshRow(d);
+                    if (tick % 2 == 0) notifyDl(d);
+                } else if (!d.finalDone) {
+                    d.finalDone = true;
+                    refreshRow(d);
+                    notifyDl(d);
+                    if (d.state == 1 && !d.priv) saveHist();
+                }
+            }
+            if (again) hnd.postDelayed(this, 500);
+        }
+    };
+
+    String fmt(long b) {
+        return b < 1048576 ? String.format("%.0f КБ", b / 1024.0) : String.format("%.1f МБ", b / 1048576.0);
+    }
+
+    String eta(long sec) {
+        if (sec < 0) return "…";
+        if (sec >= 3600) return String.format("%d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60);
+        return String.format("%d:%02d", sec / 60, sec % 60);
+    }
+
+    String dirLabel() {
+        String d = sp.getString("dir", "");
+        if (d.isEmpty()) return "не выбрана";
+        String l = Uri.parse(d).getLastPathSegment();
+        return l == null ? d : l.replace("primary:", "Память телефона/");
+    }
+
+    FrameLayout padded(View v) {
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(v, new FrameLayout.LayoutParams(-1, -2));
+        return f;
+    }
+
+    TextView act() {
+        TextView t = new TextView(this);
+        t.setTextColor(ACC);
+        t.setTextSize(14);
+        t.setPadding(dp(14), dp(10), dp(6), dp(10));
+        return t;
+    }
+
+    void buildDownloads() {
+        dlView = new LinearLayout(this);
+        dlView.setOrientation(LinearLayout.VERTICAL);
+        dlView.setBackgroundColor(BG);
+        dlView.setVisibility(View.GONE);
+        dlView.setClickable(true);
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(8), dp(16), dp(12), dp(4));
+        hdr.addView(btn("←", v -> hideDownloads()), new LinearLayout.LayoutParams(dp(56), dp(48)));
+        TextView ti = new TextView(this);
+        ti.setText("Загрузки");
+        ti.setTextColor(Color.WHITE);
+        ti.setTextSize(22);
+        hdr.addView(ti, new LinearLayout.LayoutParams(0, -2, 1f));
+        dlView.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
+        dlDir = new TextView(this);
+        dlDir.setTextColor(0xFF8A8FA3);
+        dlDir.setTextSize(13);
+        dlDir.setPadding(dp(20), dp(4), dp(20), dp(10));
+        dlDir.setOnClickListener(v -> { pend = null; pickDir(); });
+        dlView.addView(dlDir, new LinearLayout.LayoutParams(-1, -2));
+        ScrollView sv = new ScrollView(this);
+        FrameLayout box = new FrameLayout(this);
+        dlList = new LinearLayout(this);
+        dlList.setOrientation(LinearLayout.VERTICAL);
+        dlList.setPadding(0, 0, 0, dp(30));
+        box.addView(dlList, new FrameLayout.LayoutParams(-1, -2));
+        dlEmpty = new TextView(this);
+        dlEmpty.setText("Пока нет загрузок");
+        dlEmpty.setTextColor(0xFF8A8FA3);
+        dlEmpty.setTextSize(16);
+        dlEmpty.setGravity(Gravity.CENTER);
+        dlEmpty.setPadding(0, dp(120), 0, 0);
+        box.addView(dlEmpty, new FrameLayout.LayoutParams(-1, -2));
+        sv.addView(box, new ViewGroup.LayoutParams(-1, -2));
+        dlView.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        loadHist();
+        for (Dl d : dls) { addRow(d); refreshRow(d); }
+        updEmpty();
+    }
+
+    void updEmpty() { dlEmpty.setVisibility(dls.isEmpty() ? View.VISIBLE : View.GONE); }
+
+    void showDownloads() {
+        if (dlShown) return;
+        dlShown = true;
+        dlDir.setText("Папка: " + dirLabel() + "  ·  изменить");
+        for (Dl d : dls) refreshRow(d);
+        dlView.animate().cancel();
+        dlView.setAlpha(0f);
+        dlView.setTranslationY(dp(28));
+        dlView.setVisibility(View.VISIBLE);
+        dlView.animate().alpha(1f).translationY(0).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+    }
+
+    void hideDownloads() {
+        dlShown = false;
+        dlView.animate().cancel();
+        dlView.animate().alpha(0f).translationY(dp(28)).setDuration(200)
+                .setInterpolator(new AccelerateInterpolator())
+                .withEndAction(() -> { if (!dlShown) dlView.setVisibility(View.GONE); }).start();
+    }
+
+    void addRow(Dl d) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(14), dp(16), dp(8));
+        c.setBackground(pill(d.priv ? PFIELD : FIELD, 18));
+        d.nameV = new TextView(this);
+        d.nameV.setTextColor(Color.WHITE);
+        d.nameV.setTextSize(15);
+        d.nameV.setSingleLine(true);
+        d.nameV.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        c.addView(d.nameV, new LinearLayout.LayoutParams(-1, -2));
+        d.bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        d.bar.setMax(1000);
+        d.bar.getProgressDrawable().setColorFilter(ACC, android.graphics.PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(6));
+        bp.topMargin = dp(10);
+        c.addView(d.bar, bp);
+        d.infoV = new TextView(this);
+        d.infoV.setTextColor(0xFF8A8FA3);
+        d.infoV.setTextSize(13);
+        d.infoV.setPadding(0, dp(8), 0, 0);
+        c.addView(d.infoV, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout acts = new LinearLayout(this);
+        acts.setGravity(Gravity.END);
+        d.a1 = act(); d.a2 = act(); d.a3 = act();
+        acts.addView(d.a1); acts.addView(d.a2); acts.addView(d.a3);
+        c.addView(acts, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(dp(12), dp(6), dp(12), dp(6));
+        dlList.addView(c, 0, lp);
+        c.setAlpha(0f);
+        c.setTranslationY(dp(16));
+        c.animate().alpha(1f).translationY(0).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+        d.row = c;
+        updEmpty();
+    }
+
+    void refreshRow(final Dl d) {
+        if (d.row == null) return;
+        d.nameV.setText(d.priv ? "🕶 " + d.name : d.name);
+        String sz = d.total > 0 ? fmt(d.done) + " / " + fmt(d.total) : fmt(d.done);
+        if (d.state == 0) {
+            if (d.total > 0) {
+                d.bar.setIndeterminate(false);
+                int pr = (int) (1000L * d.done / d.total);
+                android.animation.ObjectAnimator.ofInt(d.bar, "progress", pr).setDuration(450).start();
+                long left = d.speed > 1 ? (long) ((d.total - d.done) / d.speed) : -1;
+                d.infoV.setText(pr / 10 + "%  ·  " + sz + "\n" + fmt((long) d.speed) + "/с  ·  осталось " + eta(left));
+            } else {
+                d.bar.setIndeterminate(true);
+                d.infoV.setText(sz + "\n" + fmt((long) d.speed) + "/с");
+            }
+            d.a1.setText("Отмена");
+            d.a1.setOnClickListener(v -> { d.cancel = true; d.a1.setText("Отмена…"); });
+            d.a1.setVisibility(View.VISIBLE);
+            d.a2.setVisibility(View.GONE);
+            d.a3.setVisibility(View.GONE);
+        } else {
+            d.bar.setIndeterminate(false);
+            if (d.state == 1) d.bar.setProgress(1000);
+            d.infoV.setText(d.state == 1 ? "Готово  ·  " + fmt(d.done) : d.state == 2 ? "Ошибка: " + d.err : "Отменено");
+            d.a1.setVisibility(View.VISIBLE);
+            if (d.state == 1) {
+                d.a1.setText("Открыть");
+                d.a1.setOnClickListener(v -> openDl(d));
+                d.a2.setText("Имя");
+                d.a2.setOnClickListener(v -> renameDl(d));
+                d.a2.setVisibility(View.VISIBLE);
+                d.a3.setText("Убрать");
+                d.a3.setOnClickListener(v -> removeDl(d));
+                d.a3.setVisibility(View.VISIBLE);
+            } else {
+                d.a1.setText("Убрать");
+                d.a1.setOnClickListener(v -> removeDl(d));
+                d.a2.setVisibility(View.GONE);
+                d.a3.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    void openDl(Dl d) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(d.file, d.mime);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Не удалось открыть файл", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void removeDl(final Dl d) {
+        d.row.animate().alpha(0f).translationX(dp(60)).setDuration(200).withEndAction(() -> {
+            dlList.removeView(d.row);
+            dls.remove(d);
+            updEmpty();
+            saveHist();
+        }).start();
+    }
+
+    void renameDl(final Dl d) {
+        final EditText e = new EditText(this);
+        e.setText(d.name);
+        e.setSingleLine(true);
+        new AlertDialog.Builder(this).setTitle("Переименовать").setView(padded(e))
+                .setPositiveButton("OK", (x, i) -> {
+                    try {
+                        String nn = e.getText().toString().trim().replace("/", "_");
+                        if (nn.isEmpty()) return;
+                        Uri u = DocumentsContract.renameDocument(getContentResolver(), d.file, nn);
+                        if (u != null) { d.file = u; d.name = nn; refreshRow(d); saveHist(); }
+                        else Toast.makeText(this, "Не удалось переименовать", Toast.LENGTH_SHORT).show();
+                    } catch (Exception ex) {
+                        Toast.makeText(this, "Не удалось переименовать", Toast.LENGTH_SHORT).show();
+                    }
+                }).setNegativeButton("Отмена", null).show();
+    }
+
+    void saveHist() {
+        try {
+            JSONArray a = new JSONArray();
+            for (Dl d : dls) {
+                if (d.state == 1 && !d.priv && d.file != null) {
+                    JSONObject o = new JSONObject();
+                    o.put("n", d.name);
+                    o.put("u", d.file.toString());
+                    o.put("s", d.done);
+                    o.put("m", d.mime);
+                    a.put(o);
+                }
+            }
+            sp.edit().putString("dlh", a.toString()).apply();
+        } catch (Exception e) { }
+    }
+
+    void loadHist() {
+        try {
+            JSONArray a = new JSONArray(sp.getString("dlh", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Dl d = new Dl();
+                d.name = o.getString("n");
+                d.file = Uri.parse(o.getString("u"));
+                d.done = o.getLong("s");
+                d.total = d.done;
+                d.mime = o.optString("m", "*/*");
+                d.state = 1;
+                d.finalDone = true;
+                dls.add(d);
+            }
+        } catch (Exception e) { }
+    }
+
+    void pickDir() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i, 77);
+    }
+
+    @Override
+    protected void onActivityResult(int rc, int res, Intent data) {
+        super.onActivityResult(rc, res, data);
+        if (rc != 77) return;
+        if (res == RESULT_OK && data != null && data.getData() != null) {
+            Uri u = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(u,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Exception e) { }
+            sp.edit().putString("dir", u.toString()).apply();
+            if (dlShown) dlDir.setText("Папка: " + dirLabel() + "  ·  изменить");
+            if (pend != null) {
+                Object[] p = pend;
+                pend = null;
+                askDownload((String) p[0], (String) p[1], (String) p[2], (String) p[3],
+                        (Long) p[4], (Boolean) p[5], (String) p[6]);
+            }
+        } else {
+            pend = null;
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (i.getBooleanExtra("dl", false)) showDownloads();
+    }
+
+    void askDownload(final String url, final String ua, final String cd, final String mime,
+                     final long len, final boolean priv, String nm) {
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+            Toast.makeText(this, "Такую ссылку скачать нельзя", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (sp.getString("dir", "").isEmpty()) {
+            pend = new Object[]{url, ua, cd, mime, len, priv, nm};
+            Toast.makeText(this, "Сначала выбери папку для загрузок", Toast.LENGTH_SHORT).show();
+            pickDir();
+            return;
+        }
+        if (nm == null) nm = URLUtil.guessFileName(url, cd, mime);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
+        final EditText e = new EditText(this);
+        e.setText(nm);
+        e.setSingleLine(true);
+        new AlertDialog.Builder(this).setTitle("Скачать файл")
+                .setMessage("Папка: " + dirLabel() + (len > 0 ? "\nРазмер: " + fmt(len) : ""))
+                .setView(padded(e))
+                .setPositiveButton("Скачать", (x, i) -> startDl(url, ua, mime, priv, e.getText().toString(), len))
+                .setNeutralButton("Папка", (x, i) -> {
+                    pend = new Object[]{url, ua, cd, mime, len, priv, e.getText().toString()};
+                    pickDir();
+                })
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    void startDl(String url, String ua, String mime, boolean priv, String name, long len) {
+        name = name.trim().replace("/", "_");
+        if (name.isEmpty()) name = "file";
+        Dl d = new Dl();
+        d.url = url;
+        d.ua = ua;
+        d.priv = priv;
+        d.name = name;
+        d.mime = (mime == null || mime.isEmpty()) ? "application/octet-stream" : mime;
+        d.total = len > 0 ? len : 0;
+        d.cookie = CookieManager.getInstance().getCookie(url);
+        d.nid = nidCounter++;
+        d.lastTime = System.currentTimeMillis();
+        dls.add(d);
+        addRow(d);
+        refreshRow(d);
+        runDl(d);
+        hnd.removeCallbacks(ticker);
+        hnd.post(ticker);
+        Toast.makeText(this, "Загрузка началась. Меню → Загрузки", Toast.LENGTH_SHORT).show();
+    }
+
+    void runDl(final Dl d) {
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(d.url).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(20000);
+                c.setRequestProperty("User-Agent", d.ua);
+                if (d.cookie != null) c.setRequestProperty("Cookie", d.cookie);
+                int code = c.getResponseCode();
+                if (code / 100 != 2) throw new IOException("HTTP " + code);
+                if (d.total <= 0) d.total = c.getContentLength();
+                Uri tree = Uri.parse(sp.getString("dir", ""));
+                Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                Uri doc = DocumentsContract.createDocument(getContentResolver(), parent, d.mime, d.name);
+                if (doc == null) throw new IOException("не удалось создать файл");
+                d.file = doc;
+                InputStream in = c.getInputStream();
+                OutputStream out = getContentResolver().openOutputStream(doc);
+                byte[] buf = new byte[65536];
+                int n;
+                try {
+                    while (!d.cancel && (n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        d.done += n;
+                    }
+                } finally {
+                    try { out.close(); } catch (Exception e1) { }
+                    try { in.close(); } catch (Exception e2) { }
+                }
+                if (d.cancel) {
+                    try { DocumentsContract.deleteDocument(getContentResolver(), doc); } catch (Exception e3) { }
+                    d.state = 3;
+                } else {
+                    d.total = d.done;
+                    d.state = 1;
+                }
+            } catch (Exception e) {
+                d.err = e.getMessage() == null ? e.toString() : e.getMessage();
+                if (d.file != null) {
+                    try { DocumentsContract.deleteDocument(getContentResolver(), d.file); } catch (Exception e4) { }
+                }
+                d.state = d.cancel ? 3 : 2;
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
+
+    void notifyDl(Dl d) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (d.state == 3) { nm.cancel(d.nid); return; }
+            if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel("dl") == null)
+                nm.createNotificationChannel(new NotificationChannel("dl", "Загрузки", NotificationManager.IMPORTANCE_LOW));
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, "dl") : new Notification.Builder(this);
+            PendingIntent pi = PendingIntent.getActivity(this, 0,
+                    new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("dl", true),
+                    PendingIntent.FLAG_IMMUTABLE);
+            b.setContentTitle(d.priv ? "Приватная загрузка" : d.name).setContentIntent(pi).setOnlyAlertOnce(true);
+            if (d.state == 0) {
+                b.setSmallIcon(android.R.drawable.stat_sys_download).setOngoing(true);
+                b.setContentText(fmt(d.done) + (d.total > 0 ? " / " + fmt(d.total) : "") + "  ·  " + fmt((long) d.speed) + "/с");
+                b.setProgress(1000, d.total > 0 ? (int) (1000L * d.done / d.total) : 0, d.total <= 0);
+            } else {
+                b.setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true);
+                b.setContentText(d.state == 1 ? "Загрузка завершена" : "Ошибка загрузки");
+            }
+            nm.notify(d.nid, b.build());
+        } catch (Exception e) { }
+    }
+
     String home() { return HOME[sp.getInt("eng", 0)]; }
 
     String label(String u) {
@@ -605,12 +1089,14 @@ public class MainActivity extends Activity {
                 "Скрыть IP через Tor: " + (tor ? "вкл" : "выкл"),
                 "Куки",
                 "Поисковик: " + ENG[sp.getInt("eng", 0)],
-                "Очистить все данные"};
+                "Очистить все данные",
+                "Загрузки"};
         new AlertDialog.Builder(this).setItems(items, (d, i) -> {
             if (i == 0) newTabAndShow(true);
             else if (i == 1) { wipe(); setTor(!tor); }
             else if (i == 2) cookieDialog();
             else if (i == 3) engineDialog();
+            else if (i == 5) showDownloads();
             else {
                 wipe();
                 sp.edit().remove("recent").apply();
@@ -656,7 +1142,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (swShown) hideSwitcher();
+        if (dlShown) hideDownloads();
+        else if (swShown) hideSwitcher();
         else if (cur.web.canGoBack()) cur.web.goBack();
         else if (tabs.size() > 1) closeTab(cur);
         else super.onBackPressed();
