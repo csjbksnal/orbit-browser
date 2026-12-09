@@ -11,3 +11,25 @@ android {
     }
 }
 dependencies { implementation 'androidx.webkit:webkit:1.12.0' }
+
+def runNo = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+android {
+    signingConfigs {
+        orbit {
+            storeFile file("orbit.p12")
+            storePassword "orbit123"
+            keyAlias "orbit"
+            keyPassword "orbit123"
+            storeType "pkcs12"
+        }
+    }
+    defaultConfig {
+        versionCode runNo
+        versionName "1.0." + runNo
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.orbit
+        }
+    }
+}

@@ -149,7 +149,13 @@ public class MainActivity extends Activity {
             if (f) { bar.setText(cur.url); bar.selectAll(); }
             else bar.setText(label(cur.url));
         });
-        top.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(bar, new LinearLayout.LayoutParams(0, -2, 1f));
+        pageDots = icoBtn("dots", v -> pageMenu());
+        pageDots.setVisibility(View.GONE);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        dlp.leftMargin = dp(6);
+        top.addView(pageDots, dlp);
         topBar = top;
         browser.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
@@ -166,9 +172,9 @@ public class MainActivity extends Activity {
         browser.addView(findBar, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout nav = new LinearLayout(this);
         nav.setBackgroundColor(PANEL);
-        nav.addView(btn("‹", v -> { if (cur.web.canGoBack()) cur.web.goBack(); }), new LinearLayout.LayoutParams(0, -1, 1f));
-        nav.addView(btn("›", v -> { if (cur.web.canGoForward()) cur.web.goForward(); }), new LinearLayout.LayoutParams(0, -1, 1f));
-        nav.addView(btn("🔍", v -> focusBar()), new LinearLayout.LayoutParams(0, -1, 1f));
+        nav.addView(icoBtn("back", v -> { if (cur.web.canGoBack()) cur.web.goBack(); }), new LinearLayout.LayoutParams(0, -1, 1f));
+        nav.addView(icoBtn("fwd", v -> { if (cur.web.canGoForward()) cur.web.goForward(); }), new LinearLayout.LayoutParams(0, -1, 1f));
+        nav.addView(icoBtn("search", v -> focusBar()), new LinearLayout.LayoutParams(0, -1, 1f));
         LinearLayout holder = new LinearLayout(this);
         holder.setGravity(Gravity.CENTER);
         holder.setOnClickListener(v -> showSwitcher(cur.priv));
@@ -181,7 +187,7 @@ public class MainActivity extends Activity {
         tabCount.setBackground(box);
         holder.addView(tabCount, new LinearLayout.LayoutParams(dp(30), dp(30)));
         nav.addView(holder, new LinearLayout.LayoutParams(0, -1, 1f));
-        nav.addView(btn("⋮", v -> menu()), new LinearLayout.LayoutParams(0, -1, 1f));
+        nav.addView(icoBtn("menu", v -> menu()), new LinearLayout.LayoutParams(0, -1, 1f));
         navBar = nav;
         browser.addView(nav, new LinearLayout.LayoutParams(-1, dp(54)));
 
@@ -237,7 +243,7 @@ public class MainActivity extends Activity {
         LinearLayout bottom = new LinearLayout(this);
         bottom.setPadding(dp(12), dp(8), dp(12), dp(12));
         bottom.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = btn("←", v -> hideSwitcher());
+        View back = icoBtn("back", v -> hideSwitcher());
         TextView plus = btn("+", v -> newTabAndShow(swPriv));
         plus.setTextSize(30);
         plus.setBackground(pill(ACC, 28));
@@ -272,6 +278,12 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sc = r.getUrl().getScheme();
                 if ("orbit".equals(sc)) { handleOrbit(r.getUrl(), v); return true; }
+                Uri ou = r.getUrl();
+                if ("orbit.start".equals(ou.getHost()) && ou.getPath() != null && ou.getPath().length() > 1) {
+                    String eq = ou.getEncodedQuery();
+                    handleOrbit(Uri.parse("orbit://" + ou.getPath().substring(1) + "/" + (eq == null ? "" : "?" + eq)), v);
+                    return true;
+                }
                 return !("http".equals(sc) || "https".equals(sc));
             }
             @Override
@@ -285,6 +297,7 @@ public class MainActivity extends Activity {
                 if (u != null && u.startsWith("https://orbit.start")) u = "";
                 t.url = u;
                 if (t == cur && !bar.hasFocus()) bar.setText(label(u));
+                if (t == cur) updTop();
             }
             @Override
             public void onPageFinished(WebView v, String u) {
@@ -463,9 +476,9 @@ public class MainActivity extends Activity {
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         TextView x = new TextView(this);
-        x.setText("✕");
+        x.setText("×");
         x.setTextColor(Color.WHITE);
-        x.setTextSize(16);
+        x.setTextSize(22);
         x.setPadding(dp(10), dp(6), dp(4), dp(6));
         x.setOnClickListener(v -> {
             x.setClickable(false);
@@ -480,8 +493,8 @@ public class MainActivity extends Activity {
         View thumb;
         if (t.priv || t.thumb == null) {
             TextView ph = new TextView(this);
-            ph.setText(t.priv ? "🕶" : label(t.url));
-            ph.setTextSize(t.priv ? 38 : 14);
+            ph.setText(t.priv ? "Приватная вкладка" : label(t.url));
+            ph.setTextSize(14);
             ph.setTextColor(0xFF8A8FA3);
             ph.setGravity(Gravity.CENTER);
             ph.setBackground(pill(t.priv ? PBG : BG, 12));
@@ -590,18 +603,18 @@ public class MainActivity extends Activity {
     }
 
     
-    static class Dl {
-        String url, ua, cookie, mime, name, err;
+        static class Dl {
+        String url, ua, cookie, mime, name, err, cat = "Другое";
         boolean priv, finalDone;
         Uri file;
         volatile long done, total;
         volatile int state;
         volatile boolean cancel;
-        long lastBytes, lastTime;
+        long lastBytes, lastTime, time;
         float speed;
         int nid;
         LinearLayout row;
-        TextView nameV, infoV, a1, a2, a3;
+        TextView nameV, infoV, a1, a2, a3, badge;
         ProgressBar bar;
     }
 
@@ -672,7 +685,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    void buildDownloads() {
+        void buildDownloads() {
         dlView = new LinearLayout(this);
         dlView.setOrientation(LinearLayout.VERTICAL);
         dlView.setBackgroundColor(BG);
@@ -680,20 +693,28 @@ public class MainActivity extends Activity {
         dlView.setClickable(true);
         LinearLayout hdr = new LinearLayout(this);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(8), dp(16), dp(12), dp(4));
-        hdr.addView(btn("←", v -> hideDownloads()), new LinearLayout.LayoutParams(dp(56), dp(48)));
+        hdr.setPadding(dp(6), dp(16), dp(6), dp(2));
+        hdr.addView(icoBtn("back", v -> hideDownloads()), new LinearLayout.LayoutParams(dp(52), dp(48)));
         TextView ti = new TextView(this);
         ti.setText("Загрузки");
         ti.setTextColor(Color.WHITE);
         ti.setTextSize(22);
         hdr.addView(ti, new LinearLayout.LayoutParams(0, -2, 1f));
+        hdr.addView(icoBtn("folder", v -> locDialog(null)), new LinearLayout.LayoutParams(dp(52), dp(48)));
         dlView.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
         dlDir = new TextView(this);
         dlDir.setTextColor(0xFF8A8FA3);
         dlDir.setTextSize(13);
-        dlDir.setPadding(dp(20), dp(4), dp(20), dp(10));
+        dlDir.setPadding(dp(20), dp(2), dp(20), dp(10));
+        dlDir.setText("Папка: " + dirLabel());
         dlDir.setOnClickListener(v -> locDialog(null));
         dlView.addView(dlDir, new LinearLayout.LayoutParams(-1, -2));
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        chips = new LinearLayout(this);
+        chips.setPadding(dp(16), dp(2), dp(16), dp(10));
+        hs.addView(chips);
+        dlView.addView(hs, new LinearLayout.LayoutParams(-1, -2));
         ScrollView sv = new ScrollView(this);
         FrameLayout box = new FrameLayout(this);
         dlList = new LinearLayout(this);
@@ -714,7 +735,10 @@ public class MainActivity extends Activity {
         updEmpty();
     }
 
-    void updEmpty() { dlEmpty.setVisibility(dls.isEmpty() ? View.VISIBLE : View.GONE); }
+        void updEmpty() {
+        buildChips();
+        applyFilter();
+    }
 
     void showDownloads() {
         if (dlShown) return;
@@ -737,28 +761,43 @@ public class MainActivity extends Activity {
                 .withEndAction(() -> { if (!dlShown) dlView.setVisibility(View.GONE); }).start();
     }
 
-    void addRow(Dl d) {
+        void addRow(Dl d) {
+        d.cat = sortName(d.name, d.mime);
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(16), dp(14), dp(16), dp(8));
-        c.setBackground(pill(d.priv ? PFIELD : FIELD, 18));
+        c.setPadding(dp(14), dp(14), dp(14), dp(6));
+        c.setBackground(pill(d.priv ? PFIELD : FIELD, 20));
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        d.badge = new TextView(this);
+        d.badge.setGravity(Gravity.CENTER);
+        d.badge.setTextColor(Color.WHITE);
+        d.badge.setTextSize(11);
+        d.badge.setTypeface(null, android.graphics.Typeface.BOLD);
+        top.addView(d.badge, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
         d.nameV = new TextView(this);
         d.nameV.setTextColor(Color.WHITE);
         d.nameV.setTextSize(15);
         d.nameV.setSingleLine(true);
         d.nameV.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        c.addView(d.nameV, new LinearLayout.LayoutParams(-1, -2));
-        d.bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        d.bar.setMax(1000);
-        d.bar.getProgressDrawable().setColorFilter(ACC, android.graphics.PorterDuff.Mode.SRC_IN);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(6));
-        bp.topMargin = dp(10);
-        c.addView(d.bar, bp);
+        tx.addView(d.nameV, new LinearLayout.LayoutParams(-1, -2));
         d.infoV = new TextView(this);
         d.infoV.setTextColor(0xFF8A8FA3);
         d.infoV.setTextSize(13);
-        d.infoV.setPadding(0, dp(8), 0, 0);
-        c.addView(d.infoV, new LinearLayout.LayoutParams(-1, -2));
+        d.infoV.setPadding(0, dp(3), 0, 0);
+        tx.addView(d.infoV, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -2, 1f);
+        tl.leftMargin = dp(12);
+        top.addView(tx, tl);
+        c.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        d.bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        d.bar.setMax(1000);
+        d.bar.getProgressDrawable().setColorFilter(ACC, android.graphics.PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(5));
+        bp.topMargin = dp(12);
+        c.addView(d.bar, bp);
         LinearLayout acts = new LinearLayout(this);
         acts.setGravity(Gravity.END);
         d.a1 = act(); d.a2 = act(); d.a3 = act();
@@ -775,20 +814,29 @@ public class MainActivity extends Activity {
         updEmpty();
     }
 
-    void refreshRow(final Dl d) {
+        void refreshRow(final Dl d) {
         if (d.row == null) return;
-        d.nameV.setText(d.priv ? "🕶 " + d.name : d.name);
+        if (d.state != 0 && d.time == 0) {
+            d.time = System.currentTimeMillis();
+            d.cat = sortName(d.name, d.mime);
+            updEmpty();
+        }
+        d.nameV.setText(d.name);
+        d.badge.setText(extOf(d.name));
+        d.badge.setBackground(pill(catColor(d.cat), 14));
+        String pre = d.priv ? "Приватная  ·  " : "";
         String sz = d.total > 0 ? fmt(d.done) + " / " + fmt(d.total) : fmt(d.done);
         if (d.state == 0) {
+            d.bar.setVisibility(View.VISIBLE);
             if (d.total > 0) {
                 d.bar.setIndeterminate(false);
                 int pr = (int) (1000L * d.done / d.total);
                 android.animation.ObjectAnimator.ofInt(d.bar, "progress", pr).setDuration(450).start();
                 long left = d.speed > 1 ? (long) ((d.total - d.done) / d.speed) : -1;
-                d.infoV.setText(pr / 10 + "%  ·  " + sz + "\n" + fmt((long) d.speed) + "/с  ·  осталось " + eta(left));
+                d.infoV.setText(pre + pr / 10 + "%  ·  " + sz + "\n" + fmt((long) d.speed) + "/с  ·  осталось " + eta(left));
             } else {
                 d.bar.setIndeterminate(true);
-                d.infoV.setText(sz + "\n" + fmt((long) d.speed) + "/с");
+                d.infoV.setText(pre + sz + "\n" + fmt((long) d.speed) + "/с");
             }
             d.a1.setText("Отмена");
             d.a1.setOnClickListener(v -> { d.cancel = true; d.a1.setText("Отмена…"); });
@@ -796,14 +844,13 @@ public class MainActivity extends Activity {
             d.a2.setVisibility(View.GONE);
             d.a3.setVisibility(View.GONE);
         } else {
-            d.bar.setIndeterminate(false);
-            if (d.state == 1) d.bar.setProgress(1000);
-            d.infoV.setText(d.state == 1 ? "Готово  ·  " + fmt(d.done) : d.state == 2 ? "Ошибка: " + d.err : "Отменено");
+            d.bar.setVisibility(View.GONE);
+            d.infoV.setText(pre + (d.state == 1 ? fmt(d.done) + "  ·  " + fmtTime(d.time) : d.state == 2 ? "Ошибка: " + d.err : "Отменено"));
             d.a1.setVisibility(View.VISIBLE);
             if (d.state == 1) {
                 d.a1.setText("Открыть");
                 d.a1.setOnClickListener(v -> openDl(d));
-                d.a2.setText("Имя");
+                d.a2.setText("Переименовать");
                 d.a2.setOnClickListener(v -> renameDl(d));
                 d.a2.setVisibility(View.VISIBLE);
                 d.a3.setText("Убрать");
@@ -866,6 +913,7 @@ public class MainActivity extends Activity {
                     o.put("u", d.file.toString());
                     o.put("s", d.done);
                     o.put("m", d.mime);
+                    o.put("t", d.time);
                     a.put(o);
                 }
             }
@@ -884,6 +932,7 @@ public class MainActivity extends Activity {
                 d.done = o.getLong("s");
                 d.total = d.done;
                 d.mime = o.optString("m", "*/*");
+                d.time = o.optLong("t", 0);
                 d.state = 1;
                 d.finalDone = true;
                 dls.add(d);
@@ -928,15 +977,15 @@ public class MainActivity extends Activity {
         if (i.getBooleanExtra("dl", false)) showDownloads();
     }
 
-    void askDownload(final String url, final String ua, final String cd, final String mime,
+        void askDownload(final String url, final String ua, final String cd, final String mime,
                      final long len, final boolean priv, String nm) {
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
-            Toast.makeText(this, "Такую ссылку скачать нельзя", Toast.LENGTH_SHORT).show();
+            toast("Такую ссылку скачать нельзя");
             return;
         }
         if (!destReady()) {
             pend = new Object[]{url, ua, cd, mime, len, priv, nm};
-            Toast.makeText(this, "Сначала выбери папку для загрузок", Toast.LENGTH_SHORT).show();
+            toast("Сначала выбери папку для загрузок");
             pickDir();
             return;
         }
@@ -945,18 +994,82 @@ public class MainActivity extends Activity {
             nm = nm.substring(0, nm.length() - 4);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog d = sheet(box);
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        TextView ti = new TextView(this);
+        ti.setText("Скачать файл");
+        ti.setTextColor(Color.WHITE);
+        ti.setTextSize(20);
+        ti.setPadding(dp(4), 0, 0, dp(14));
+        box.addView(ti);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView bg = new TextView(this);
+        bg.setText(extOf(nm));
+        bg.setGravity(Gravity.CENTER);
+        bg.setTextColor(Color.WHITE);
+        bg.setTextSize(11);
+        bg.setTypeface(null, android.graphics.Typeface.BOLD);
+        bg.setBackground(pill(catColor(sortName(nm, mime)), 14));
+        row.addView(bg, new LinearLayout.LayoutParams(dp(46), dp(46)));
         final EditText e = new EditText(this);
         e.setText(nm);
         e.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Скачать файл")
-                .setMessage("Папка: " + dirLabel() + (len > 0 ? "\nРазмер: " + fmt(len) : ""))
-                .setView(padded(e))
-                .setPositiveButton("Скачать", (x, i) -> startDl(url, ua, mime, priv, e.getText().toString(), len))
-                .setNeutralButton("Папка", (x, i) -> {
-                    final String cur2 = e.getText().toString();
-                    locDialog(() -> askDownload(url, ua, cd, mime, len, priv, cur2));
-                })
-                .setNegativeButton("Отмена", null).show();
+        e.setTextColor(Color.WHITE);
+        e.setTextSize(15);
+        e.setBackground(pill(FIELD, 16));
+        e.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(0, -2, 1f);
+        el.leftMargin = dp(12);
+        row.addView(e, el);
+        box.addView(row);
+        TextView hint = gray("Если сайт не указал тип, расширение подставится само");
+        hint.setTextSize(12);
+        hint.setPadding(dp(4), dp(8), 0, 0);
+        box.addView(hint);
+        TextView sz = gray("Размер: " + (len > 0 ? fmt(len) : "неизвестно"));
+        sz.setPadding(dp(4), dp(14), 0, 0);
+        box.addView(sz);
+        TextView fo = new TextView(this);
+        fo.setText("Папка: " + dirLabel() + "  ·  изменить");
+        fo.setTextColor(ACC);
+        fo.setTextSize(14);
+        fo.setPadding(dp(4), dp(8), 0, dp(4));
+        final String cur2 = nm;
+        fo.setOnClickListener(v -> {
+            final String typed = e.getText().toString();
+            d.dismiss();
+            locDialog(() -> askDownload(url, ua, cd, mime, len, priv, typed.isEmpty() ? cur2 : typed));
+        });
+        box.addView(fo);
+        LinearLayout btns = new LinearLayout(this);
+        TextView no = new TextView(this);
+        no.setText("Отмена");
+        no.setGravity(Gravity.CENTER);
+        no.setTextColor(Color.WHITE);
+        no.setTextSize(16);
+        no.setBackground(pill(FIELD, 26));
+        no.setOnClickListener(v -> d.dismiss());
+        TextView ok = new TextView(this);
+        ok.setText("Скачать");
+        ok.setGravity(Gravity.CENTER);
+        ok.setTextColor(Color.WHITE);
+        ok.setTextSize(16);
+        ok.setBackground(pill(ACC, 26));
+        ok.setOnClickListener(v -> {
+            d.dismiss();
+            startDl(url, ua, mime, priv, e.getText().toString(), len);
+        });
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(50), 1f);
+        b1.setMargins(dp(4), dp(14), dp(6), dp(4));
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(50), 1f);
+        b2.setMargins(dp(6), dp(14), dp(4), dp(4));
+        btns.addView(no, b1);
+        btns.addView(ok, b2);
+        box.addView(btns);
+        d.show();
     }
 
     void startDl(String url, String ua, String mime, boolean priv, String name, long len) {
@@ -1309,9 +1422,13 @@ public class MainActivity extends Activity {
         st.setLoadWithOverviewMode(t.desktop);
     }
 
-    void focusBar() {
+        void focusBar() {
         bar.requestFocus();
-        bar.post(() -> ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(bar, 0));
+        bar.selectAll();
+        bar.postDelayed(() -> {
+            android.view.inputmethod.InputMethodManager m = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            m.showSoftInput(bar, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        }, 100);
     }
 
     void toggleFull() {
@@ -1325,7 +1442,7 @@ public class MainActivity extends Activity {
         if (full) toast("Нажми «Назад», чтобы выйти из полного экрана");
     }
 
-    void buildFind() {
+        void buildFind() {
         findBar = new LinearLayout(this);
         findBar.setGravity(Gravity.CENTER_VERTICAL);
         findBar.setBackgroundColor(PANEL);
@@ -1352,15 +1469,11 @@ public class MainActivity extends Activity {
         findCnt.setTextColor(0xFF8A8FA3);
         findCnt.setTextSize(13);
         findCnt.setPadding(dp(8), 0, dp(4), 0);
-        TextView up = btn("▲", v -> { if (cur != null) cur.web.findNext(false); });
-        TextView dn = btn("▼", v -> { if (cur != null) cur.web.findNext(true); });
-        TextView cl = btn("✕", v -> hideFind());
-        up.setTextSize(16); dn.setTextSize(16); cl.setTextSize(16);
         findBar.addView(findIn, new LinearLayout.LayoutParams(0, -2, 1f));
         findBar.addView(findCnt);
-        findBar.addView(up, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        findBar.addView(dn, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        findBar.addView(cl, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        findBar.addView(icoBtn("up", v -> { if (cur != null) cur.web.findNext(false); }), new LinearLayout.LayoutParams(dp(42), dp(42)));
+        findBar.addView(icoBtn("down", v -> { if (cur != null) cur.web.findNext(true); }), new LinearLayout.LayoutParams(dp(42), dp(42)));
+        findBar.addView(icoBtn("close", v -> hideFind()), new LinearLayout.LayoutParams(dp(42), dp(42)));
     }
 
     void showFind() {
@@ -1484,26 +1597,23 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    LinearLayout mrow(String ic, String text, View right, View.OnClickListener l) {
+        LinearLayout mrow(String ic, String text, View right, View.OnClickListener l) {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(8), dp(13), dp(8), dp(13));
+        r.setPadding(dp(10), dp(12), dp(10), dp(12));
         android.util.TypedValue tv = new android.util.TypedValue();
         getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
         r.setBackgroundResource(tv.resourceId);
-        TextView i = new TextView(this);
-        i.setText(ic);
-        i.setTextSize(19);
-        i.setGravity(Gravity.CENTER);
-        i.setTextColor(0xFFB8BDD0);
-        r.addView(i, new LinearLayout.LayoutParams(dp(40), -2));
+        if (!ic.isEmpty()) r.addView(mini(ic, 0xFFB8BDD0, 24), new LinearLayout.LayoutParams(dp(24), dp(24)));
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextColor(Color.WHITE);
         t.setTextSize(16);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -2, 1f);
+        tl.leftMargin = dp(ic.isEmpty() ? 0 : 16);
+        r.addView(t, tl);
         if (right != null) r.addView(right, new LinearLayout.LayoutParams(-2, -2));
         r.setOnClickListener(l);
         return r;
@@ -1532,14 +1642,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    View tile(String ic, String label, final String key, final boolean def) {
+        View tile(String ic, String label, final String key, final boolean def) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
-        final TextView b = new TextView(this);
-        b.setText(ic);
-        b.setTextSize(22);
-        b.setGravity(Gravity.CENTER);
+        final Ico b = new Ico(this, ic);
+        b.fill = 0.42f;
         final TextView st = new TextView(this);
         st.setTextSize(11);
         st.setGravity(Gravity.CENTER);
@@ -1559,6 +1667,8 @@ public class MainActivity extends Activity {
         final Runnable upd = () -> {
             boolean on = sp.getBoolean(key, def);
             b.setBackground(pill(on ? ACC : FIELD, 18));
+            b.color = on ? Color.WHITE : 0xFFB8BDD0;
+            b.invalidate();
             st.setText(on ? "Вкл." : "Выкл.");
             st.setTextColor(on ? ACC : 0xFF8A8FA3);
         };
@@ -1572,63 +1682,42 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    void menu() {
+        void menu() {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         final android.app.Dialog dlg = sheet(box);
         LinearLayout tiles = new LinearLayout(this);
-        tiles.addView(tile("🧅", "Tor", "tor", false), new LinearLayout.LayoutParams(0, -2, 1f));
-        tiles.addView(tile("🍃", "Экономия", "eco", false), new LinearLayout.LayoutParams(0, -2, 1f));
-        tiles.addView(tile("🛡", "Реклама", "ads", true), new LinearLayout.LayoutParams(0, -2, 1f));
-        tiles.addView(tile("🌙", "Ночной", "night", false), new LinearLayout.LayoutParams(0, -2, 1f));
+        tiles.addView(tile("tor", "Tor", "tor", false), new LinearLayout.LayoutParams(0, -2, 1f));
+        tiles.addView(tile("eco", "Экономия", "eco", false), new LinearLayout.LayoutParams(0, -2, 1f));
+        tiles.addView(tile("shield", "Реклама", "ads", true), new LinearLayout.LayoutParams(0, -2, 1f));
+        tiles.addView(tile("moon", "Ночной", "night", false), new LinearLayout.LayoutParams(0, -2, 1f));
         box.addView(tiles);
         LinearLayout two = new LinearLayout(this);
         LinearLayout.LayoutParams a1 = new LinearLayout.LayoutParams(0, dp(52), 1f);
-        a1.setMargins(dp(4), dp(18), dp(4), dp(6));
+        a1.setMargins(dp(4), dp(18), dp(4), dp(8));
         LinearLayout.LayoutParams a2 = new LinearLayout.LayoutParams(0, dp(52), 1f);
-        a2.setMargins(dp(4), dp(18), dp(4), dp(6));
-        two.addView(pillBtn("⭐  Закладки", v -> { dlg.dismiss(); bookmarksDialog(); }), a1);
-        two.addView(pillBtn("⬇  Загрузки", v -> { dlg.dismiss(); showDownloads(); }), a2);
+        a2.setMargins(dp(4), dp(18), dp(4), dp(8));
+        two.addView(chipBtn("bookmark", "Закладки", v -> { dlg.dismiss(); bookmarksDialog(); }), a1);
+        two.addView(chipBtn("download", "Загрузки", v -> { dlg.dismiss(); showDownloads(); }), a2);
         box.addView(two);
-        View dv = new View(this);
-        dv.setBackgroundColor(0xFF2A2F40);
-        LinearLayout.LayoutParams dvp = new LinearLayout.LayoutParams(-1, dp(1));
-        dvp.setMargins(dp(8), dp(8), dp(8), dp(4));
-        box.addView(dv, dvp);
-
-        box.addView(mrow("🔄", "Обновить", null, v -> {
-            dlg.dismiss();
-            if (cur.url == null || cur.url.isEmpty()) start(cur); else cur.web.reload();
-        }));
-        box.addView(mrow("📤", "Поделиться", null, v -> { dlg.dismiss(); shareUrl(); }));
-        box.addView(mrow("⭐", "Добавить в закладки", null, v -> { dlg.dismiss(); addBookmark(); }));
-        box.addView(mrow("🔎", "Найти на странице", null, v -> { dlg.dismiss(); showFind(); }));
-        final android.widget.Switch sw = new android.widget.Switch(this);
-        sw.setChecked(cur.desktop);
-        sw.setClickable(false);
-        box.addView(mrow("🖥", "Версия для ПК", sw, v -> {
-            cur.desktop = !cur.desktop;
-            sw.setChecked(cur.desktop);
-            applyTab(cur);
-            if (cur.url != null && !cur.url.isEmpty()) cur.web.reload();
-        }));
-        box.addView(mrow("🔍", "Масштаб", gray(sp.getInt("zoom", 100) + "%"), v -> { dlg.dismiss(); zoomDialog(); }));
-        box.addView(mrow("📄", "Сохранить как PDF", null, v -> { dlg.dismiss(); savePdf(); }));
-        box.addView(mrow("📷", "Сделать снимок", null, v -> { dlg.dismiss(); shot(); }));
-        box.addView(mrow("📱", "Полноэкранный режим", null, v -> { dlg.dismiss(); toggleFull(); }));
-        box.addView(mrow("🕶", "Новая приватная вкладка", null, v -> { dlg.dismiss(); newTabAndShow(true); }));
-        box.addView(mrow("🍪", "Куки", null, v -> { dlg.dismiss(); cookieDialog(); }));
-        box.addView(mrow("🌍", "Поисковик", gray(ENG[sp.getInt("eng", 0)]), v -> { dlg.dismiss(); engineDialog(); }));
-        box.addView(mrow("🧹", "Очистить все данные", null, v -> {
+        box.addView(mrow("private", "Новая приватная вкладка", null, v -> { dlg.dismiss(); newTabAndShow(true); }));
+        box.addView(mrow("cookie", "Куки", null, v -> { dlg.dismiss(); cookieDialog(); }));
+        box.addView(mrow("globe", "Поисковик", gray(ENG[sp.getInt("eng", 0)]), v -> { dlg.dismiss(); engineDialog(); }));
+        box.addView(mrow("trash", "Очистить все данные", null, v -> {
             dlg.dismiss();
             wipe();
             sp.edit().remove("recent").apply();
             toast("Очищено");
         }));
+        TextView vt = gray("OrBit " + ver());
+        vt.setTextSize(12);
+        vt.setGravity(Gravity.CENTER);
+        vt.setPadding(0, dp(10), 0, dp(2));
+        box.addView(vt);
         dlg.show();
     }
 
-    void zoomDialog() {
+        void zoomDialog() {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         final android.app.Dialog d = sheet(box);
@@ -1641,10 +1730,9 @@ public class MainActivity extends Activity {
         int[] zs = {75, 90, 100, 110, 125, 150, 175, 200};
         int curz = sp.getInt("zoom", 100);
         for (final int z : zs) {
-            TextView mark = new TextView(this);
-            mark.setText(z == curz ? "✓" : "");
-            mark.setTextColor(ACC);
-            mark.setTextSize(18);
+            View mark = new View(this);
+            if (z == curz) mark = mini("check", ACC, 28);
+            else { mark.setMinimumWidth(dp(28)); mark.setMinimumHeight(dp(28)); }
             box.addView(mrow("", z + "%", mark, v -> {
                 sp.edit().putInt("zoom", z).apply();
                 applyMode();
@@ -1654,7 +1742,7 @@ public class MainActivity extends Activity {
         d.show();
     }
 
-    void bookmarksDialog() {
+        void bookmarksDialog() {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         final android.app.Dialog d = sheet(box);
@@ -1666,17 +1754,14 @@ public class MainActivity extends Activity {
         box.addView(ti);
         java.util.ArrayList<String[]> l = bms();
         if (l.isEmpty()) {
-            TextView e = gray("Пока пусто.\nМеню → Добавить в закладки");
+            TextView e = gray("Пока пусто.\nМеню сайта → Добавить в закладки");
             e.setGravity(Gravity.CENTER);
             e.setPadding(0, dp(30), 0, dp(30));
             box.addView(e);
         }
         for (final String[] b : l) {
-            TextView x = new TextView(this);
-            x.setText("✕");
-            x.setTextColor(0xFF8A8FA3);
-            x.setTextSize(16);
-            x.setPadding(dp(14), dp(6), dp(6), dp(6));
+            Ico x = mini("close", 0xFF8A8FA3, 40);
+            x.fill = 0.45f;
             x.setOnClickListener(v -> {
                 java.util.ArrayList<String[]> n = bms();
                 for (int i = n.size() - 1; i >= 0; i--) if (n.get(i)[1].equals(b[1])) n.remove(i);
@@ -1684,7 +1769,7 @@ public class MainActivity extends Activity {
                 d.dismiss();
                 bookmarksDialog();
             });
-            box.addView(mrow("★", b[0].isEmpty() ? label(b[1]) : b[0], x, v -> { d.dismiss(); cur.web.loadUrl(b[1]); }));
+            box.addView(mrow("bookmark", b[0].isEmpty() ? label(b[1]) : b[0], x, v -> { d.dismiss(); cur.web.loadUrl(b[1]); }));
         }
         d.show();
     }
@@ -1696,36 +1781,37 @@ public class MainActivity extends Activity {
                 + "\"><i style=\"background:hsl(" + hue + ",50%,42%)\">" + esc(l) + "</i><b>" + esc(title) + "</b></a>";
     }
 
-    void start(Tab t) {
+        void start(Tab t) {
         t.title = "Новая вкладка";
         t.url = "";
         boolean p = t.priv;
         StringBuilder h = new StringBuilder();
-        h.append("<!doctype html><html><head><meta charset=utf-8>");
-        h.append("<meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Новая вкладка</title><style>");
-        h.append("*{-webkit-tap-highlight-color:transparent}");
-        h.append("body{margin:0;min-height:100vh;box-sizing:border-box;padding:26px 18px 40px;color:#e8eaf0;font:16px system-ui,sans-serif;background:");
-        h.append(p ? "linear-gradient(170deg,#0d0816,#241838)" : "linear-gradient(170deg,#101114,#1b1d27 55%,#161a2e)");
-        h.append("}@keyframes f{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}");
-        h.append(".a{animation:f .5s cubic-bezier(.2,.7,.2,1) both}");
-        h.append(".lg{display:flex;align-items:center;justify-content:center;gap:12px;margin:6px 0 22px}");
-        h.append(".pl{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#8fb0ff,#b38cff);position:relative;box-shadow:0 0 24px #6c8cff88}");
-        h.append(".pl:after{content:'';position:absolute;left:-9px;right:-9px;top:12px;height:8px;border:2px solid #ffffffaa;border-radius:50%;transform:rotate(-20deg)}");
-        h.append("h1{font-size:24px;margin:0;letter-spacing:1px;font-weight:600}");
-        h.append(".q{width:100%;box-sizing:border-box;padding:15px 22px;border-radius:30px;border:0;background:#ffffff1c;color:#fff;font-size:17px;outline:none;transition:background .2s,box-shadow .2s}");
-        h.append(".q:focus{background:#ffffff26;box-shadow:0 0 0 2px #6c8cff88}");
-        h.append(".s{margin:30px 6px 10px;color:#8a8fa3;font-size:14px;display:flex;justify-content:space-between}.s a{color:#8fb0ff;text-decoration:none}");
-        h.append(".g{display:grid;grid-template-columns:repeat(4,1fr);gap:20px 4px;margin-top:28px}");
+        h.append("<!doctype html><html><head><meta charset='utf-8'>");
+        h.append("<meta name='viewport' content='width=device-width,initial-scale=1'><title>Новая вкладка</title><style>");
+        h.append("*{-webkit-tap-highlight-color:transparent;box-sizing:border-box}");
+        h.append("body{margin:0;min-height:100vh;padding:34px 20px 48px;color:#e8eaf0;font:16px system-ui,sans-serif;background:");
+        h.append(p ? "radial-gradient(120% 60% at 50% 0%,#2b1a47,#0d0816 70%)" : "radial-gradient(120% 60% at 50% 0%,#1e2750,#0f1117 70%)");
+        h.append(";background-attachment:fixed}");
+        h.append("@keyframes f{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}");
+        h.append("@keyframes gl{0%,100%{filter:drop-shadow(0 0 6px #6c8cff55)}50%{filter:drop-shadow(0 0 16px #8f7cffaa)}}");
+        h.append(".a{animation:f .55s cubic-bezier(.2,.7,.2,1) both}.lo{animation:gl 4s ease-in-out infinite}");
+        h.append(".lg{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0 26px}h1{font-size:26px;margin:0;font-weight:600;letter-spacing:.5px}");
+        h.append(".q{width:100%;padding:16px 22px;border-radius:30px;border:1px solid #ffffff14;background:#ffffff14;color:#fff;font-size:17px;outline:none;transition:background .2s,border-color .2s}");
+        h.append(".q:focus{background:#ffffff22;border-color:#6c8cff99}");
+        h.append(".g{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 6px;margin-top:34px}");
         h.append(".k{display:flex;flex-direction:column;align-items:center;min-width:0;text-decoration:none;color:#e8eaf0;font-size:12px}");
         h.append(".k i{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:600 24px system-ui;font-style:normal;color:#fff;box-shadow:0 6px 16px #0007;transition:transform .18s}");
-        h.append(".k:active i{transform:scale(.9)}");
-        h.append(".k b{margin-top:8px;font-weight:400;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
+        h.append(".k:active i{transform:scale(.9)}.k b{margin-top:8px;font-weight:400;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
+        h.append(".s{margin:34px 6px 10px;color:#8a8fa3;font-size:14px;display:flex;justify-content:space-between}.s a{color:#8fb0ff;text-decoration:none}");
         h.append(".r{display:flex;align-items:center;margin:6px 0}.t{flex:1;min-width:0;padding:13px 16px;background:#ffffff12;border-radius:16px;color:#e8eaf0;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
-        h.append(".x{padding:12px 14px;color:#8a8fa3;text-decoration:none}.n{color:#8a8fa3;text-align:center;margin-top:30px;line-height:1.5}");
+        h.append(".x{padding:12px 14px;color:#8a8fa3;text-decoration:none;font-size:20px}.n{color:#8a8fa3;text-align:center;margin-top:36px;line-height:1.55}");
         h.append("</style></head><body>");
-        h.append("<div class=\"lg a\"><div class=pl></div><h1>OrBit</h1></div>");
-        h.append("<form class=a style=\"animation-delay:60ms\" action=\"orbit://s/\" method=get><input class=q name=q placeholder=\"Поиск или адрес\" autocomplete=off></form>");
-        h.append("<div class=g>");
+        h.append("<div class='lg a'><svg class='lo' width='46' height='46' viewBox='0 0 64 64'><defs><radialGradient id='g' cx='35%' cy='30%' r='75%'><stop offset='0' stop-color='#d6e2ff'/><stop offset='.55' stop-color='#8fa8ff'/><stop offset='1' stop-color='#6a4fd0'/></radialGradient></defs>");
+        h.append("<g transform='rotate(-22 32 32)'><path d='M5 32a27 9 0 0 1 54 0' fill='none' stroke='#b9c8ff' stroke-opacity='.5' stroke-width='2.6' stroke-linecap='round'/>");
+        h.append("<circle cx='32' cy='32' r='14' fill='url(#g)'/>");
+        h.append("<path d='M5 32a27 9 0 0 0 54 0' fill='none' stroke='#ffffff' stroke-width='2.8' stroke-linecap='round'/></g></svg><h1>OrBit</h1></div>");
+        h.append("<form class='a' style='animation-delay:60ms' action='https://orbit.start/s' method='get'><input class='q' name='q' placeholder='Поиск или адрес' autocomplete='off' enterkeyhint='search'></form>");
+        h.append("<div class='g'>");
         String[][] sites = {{"Google", "https://www.google.com"}, {"YouTube", "https://www.youtube.com"},
                 {"Wikipedia", "https://wikipedia.org"}, {"GitHub", "https://github.com"}};
         int n = 0;
@@ -1738,22 +1824,375 @@ public class MainActivity extends Activity {
         }
         h.append("</div>");
         if (p) {
-            h.append("<p class=n>Приватная вкладка<br>Запросы не сохраняются, куки стираются при закрытии.</p>");
+            h.append("<p class='n a'>Приватная вкладка<br>Запросы не сохраняются, куки стираются при закрытии.</p>");
         } else {
             java.util.List<String> rs = recents();
             if (rs.isEmpty()) {
-                h.append("<p class=n>Здесь появятся твои последние запросы.</p>");
+                h.append("<p class='n a'>Здесь появятся твои последние запросы.</p>");
             } else {
-                h.append("<div class=s><span>Недавние запросы</span><a href=\"orbit://c/\">очистить</a></div>");
+                h.append("<div class='s'><span>Недавние запросы</span><a href='https://orbit.start/c'>очистить</a></div>");
                 for (int i = 0; i < rs.size(); i++) {
                     String q = rs.get(i);
-                    h.append("<div class=r><a class=t href=\"orbit://s/?q=").append(Uri.encode(q)).append("\">")
-                            .append(esc(q)).append("</a><a class=x href=\"orbit://d/?i=").append(i).append("\">✕</a></div>");
+                    h.append("<div class='r a' style='animation-delay:").append(80 + i * 30).append("ms'><a class='t' href='https://orbit.start/s?q=").append(Uri.encode(q)).append("'>")
+                            .append(esc(q)).append("</a><a class='x' href='https://orbit.start/d?i=").append(i).append("'>×</a></div>");
                 }
             }
         }
         h.append("</body></html>");
         t.web.loadDataWithBaseURL("https://orbit.start/", h.toString(), "text/html", "utf-8", null);
+        if (t == cur) updTop();
+    }
+
+    
+    static final String[] CATS = {"Все", "Видео", "Музыка", "Картинки", "Документы", "Архивы", "Приложения", "Другое"};
+    String dlFilter = "Все";
+    LinearLayout chips;
+    Ico pageDots;
+
+    static class Ico extends View {
+        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        final String kind;
+        int color = Color.WHITE;
+        float fill = 0.5f;
+
+        Ico(android.content.Context ctx, String k) {
+            super(ctx);
+            kind = k;
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            setMeasuredDimension(resolveSize(getSuggestedMinimumWidth(), w), resolveSize(getSuggestedMinimumHeight(), h));
+        }
+
+        void ln(Canvas c, float k, float a, float b, float x, float y) {
+            c.drawLine(a * k, b * k, x * k, y * k, p);
+        }
+
+        void poly(Canvas c, float k, float... v) {
+            android.graphics.Path q = new android.graphics.Path();
+            q.moveTo(v[0] * k, v[1] * k);
+            for (int i = 2; i + 1 < v.length; i += 2) q.lineTo(v[i] * k, v[i + 1] * k);
+            c.drawPath(q, p);
+        }
+
+        void head(Canvas c, float k, float x, float y, float dx, float dy) {
+            double a = Math.atan2(dy, dx);
+            for (int s = -1; s <= 1; s += 2) {
+                double b = a + Math.PI + s * 0.6;
+                c.drawLine(x * k, y * k, (float) ((x + 4 * Math.cos(b)) * k), (float) ((y + 4 * Math.sin(b)) * k), p);
+            }
+        }
+
+        void dot(Canvas c, float k, float x, float y, float r) {
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            c.drawCircle(x * k, y * k, r * k, p);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float sz = Math.min(getWidth(), getHeight()) * fill;
+            float k = sz / 24f;
+            c.save();
+            c.translate((getWidth() - sz) / 2f, (getHeight() - sz) / 2f);
+            p.setColor(color);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(2f * k);
+            switch (kind) {
+                case "back": poly(c, k, 15, 5, 8, 12, 15, 19); break;
+                case "fwd": poly(c, k, 9, 5, 16, 12, 9, 19); break;
+                case "search":
+                    c.drawCircle(10.5f * k, 10.5f * k, 6.5f * k, p);
+                    ln(c, k, 15.3f, 15.3f, 20, 20);
+                    break;
+                case "zoom":
+                    c.drawCircle(10.5f * k, 10.5f * k, 6.5f * k, p);
+                    ln(c, k, 15.3f, 15.3f, 20, 20);
+                    ln(c, k, 8, 10.5f, 13, 10.5f);
+                    ln(c, k, 10.5f, 8, 10.5f, 13);
+                    break;
+                case "menu":
+                    ln(c, k, 4, 7, 20, 7);
+                    ln(c, k, 4, 12, 20, 12);
+                    ln(c, k, 4, 17, 20, 17);
+                    break;
+                case "dots":
+                    dot(c, k, 12, 5, 1.9f);
+                    dot(c, k, 12, 12, 1.9f);
+                    dot(c, k, 12, 19, 1.9f);
+                    break;
+                case "refresh":
+                    c.drawArc(new android.graphics.RectF(5 * k, 5 * k, 19 * k, 19 * k), -60, 290, false, p);
+                    head(c, k, 7.5f, 6.64f, 0.766f, -0.643f);
+                    break;
+                case "share":
+                    c.drawCircle(18 * k, 5 * k, 2.5f * k, p);
+                    c.drawCircle(6 * k, 12 * k, 2.5f * k, p);
+                    c.drawCircle(18 * k, 19 * k, 2.5f * k, p);
+                    ln(c, k, 8.2f, 10.8f, 15.8f, 6.2f);
+                    ln(c, k, 8.2f, 13.2f, 15.8f, 17.8f);
+                    break;
+                case "bookmark": poly(c, k, 7, 4, 17, 4, 17, 20, 12, 16, 7, 20, 7, 4); break;
+                case "desktop":
+                    c.drawRoundRect(new android.graphics.RectF(3 * k, 5 * k, 21 * k, 16 * k), 2 * k, 2 * k, p);
+                    ln(c, k, 9, 20, 15, 20);
+                    ln(c, k, 12, 16, 12, 20);
+                    break;
+                case "download":
+                    ln(c, k, 12, 4, 12, 15);
+                    poly(c, k, 7.5f, 10.5f, 12, 15, 16.5f, 10.5f);
+                    ln(c, k, 5, 20, 19, 20);
+                    break;
+                case "camera":
+                    c.drawRoundRect(new android.graphics.RectF(3 * k, 7 * k, 21 * k, 19 * k), 3 * k, 3 * k, p);
+                    c.drawCircle(12 * k, 13 * k, 3.3f * k, p);
+                    poly(c, k, 8, 7, 9.5f, 4.5f, 14.5f, 4.5f, 16, 7);
+                    break;
+                case "full":
+                    poly(c, k, 4, 9, 4, 4, 9, 4);
+                    poly(c, k, 15, 4, 20, 4, 20, 9);
+                    poly(c, k, 20, 15, 20, 20, 15, 20);
+                    poly(c, k, 9, 20, 4, 20, 4, 15);
+                    break;
+                case "private":
+                    poly(c, k, 5, 10, 8, 4, 16, 4, 19, 10);
+                    ln(c, k, 3, 10, 21, 10);
+                    c.drawCircle(8 * k, 16 * k, 2.6f * k, p);
+                    c.drawCircle(16 * k, 16 * k, 2.6f * k, p);
+                    ln(c, k, 10.6f, 16, 13.4f, 16);
+                    break;
+                case "cookie":
+                    c.drawCircle(12 * k, 12 * k, 8 * k, p);
+                    dot(c, k, 9, 10, 1.1f);
+                    dot(c, k, 14, 9, 1.1f);
+                    dot(c, k, 11, 15, 1.1f);
+                    dot(c, k, 15, 14.5f, 1.1f);
+                    break;
+                case "globe":
+                    c.drawCircle(12 * k, 12 * k, 8 * k, p);
+                    c.drawOval(new android.graphics.RectF(8 * k, 4 * k, 16 * k, 20 * k), p);
+                    ln(c, k, 4, 12, 20, 12);
+                    break;
+                case "trash":
+                    ln(c, k, 5, 7, 19, 7);
+                    poly(c, k, 9, 7, 9, 4, 15, 4, 15, 7);
+                    poly(c, k, 7, 7, 8, 20, 16, 20, 17, 7);
+                    break;
+                case "tor":
+                    c.drawCircle(12 * k, 12 * k, 8 * k, p);
+                    c.drawCircle(12 * k, 12 * k, 4.5f * k, p);
+                    dot(c, k, 12, 12, 1.4f);
+                    break;
+                case "eco": {
+                    android.graphics.Path q = new android.graphics.Path();
+                    q.moveTo(6 * k, 18 * k);
+                    q.cubicTo(6 * k, 9 * k, 11 * k, 5 * k, 19 * k, 5 * k);
+                    q.cubicTo(19 * k, 13 * k, 15 * k, 18 * k, 6 * k, 18 * k);
+                    c.drawPath(q, p);
+                    ln(c, k, 6, 18, 12, 12);
+                    break;
+                }
+                case "shield": {
+                    android.graphics.Path q = new android.graphics.Path();
+                    q.moveTo(12 * k, 3 * k);
+                    q.lineTo(19 * k, 6 * k);
+                    q.lineTo(19 * k, 12 * k);
+                    q.cubicTo(19 * k, 16.5f * k, 16 * k, 19.5f * k, 12 * k, 21 * k);
+                    q.cubicTo(8 * k, 19.5f * k, 5 * k, 16.5f * k, 5 * k, 12 * k);
+                    q.lineTo(5 * k, 6 * k);
+                    q.close();
+                    c.drawPath(q, p);
+                    break;
+                }
+                case "moon": {
+                    android.graphics.Path a = new android.graphics.Path();
+                    a.addCircle(12 * k, 12 * k, 8.5f * k, android.graphics.Path.Direction.CW);
+                    android.graphics.Path b = new android.graphics.Path();
+                    b.addCircle(16.5f * k, 8.5f * k, 7.5f * k, android.graphics.Path.Direction.CW);
+                    a.op(b, android.graphics.Path.Op.DIFFERENCE);
+                    c.drawPath(a, p);
+                    break;
+                }
+                case "plus":
+                    ln(c, k, 12, 5, 12, 19);
+                    ln(c, k, 5, 12, 19, 12);
+                    break;
+                case "close":
+                    ln(c, k, 6, 6, 18, 18);
+                    ln(c, k, 18, 6, 6, 18);
+                    break;
+                case "check": poly(c, k, 5, 12.5f, 10, 17.5f, 19, 7); break;
+                case "up": poly(c, k, 6, 15, 12, 9, 18, 15); break;
+                case "down": poly(c, k, 6, 9, 12, 15, 18, 9); break;
+                case "folder": poly(c, k, 3, 6, 9, 6, 11, 9, 21, 9, 21, 19, 3, 19, 3, 6); break;
+                default: break;
+            }
+            c.restore();
+        }
+    }
+
+    Ico icoBtn(String k, View.OnClickListener l) {
+        Ico i = new Ico(this, k);
+        i.setOnClickListener(l);
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
+        i.setBackgroundResource(tv.resourceId);
+        return i;
+    }
+
+    Ico mini(String kind, int color, int sizeDp) {
+        Ico i = new Ico(this, kind);
+        i.color = color;
+        i.fill = 0.9f;
+        i.setMinimumWidth(dp(sizeDp));
+        i.setMinimumHeight(dp(sizeDp));
+        return i;
+    }
+
+    void updTop() {
+        if (pageDots == null || cur == null) return;
+        boolean on = cur.url != null && !cur.url.isEmpty();
+        pageDots.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    String ver() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    LinearLayout chipBtn(String ic, String text, View.OnClickListener l) {
+        LinearLayout v = new LinearLayout(this);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(pill(FIELD, 26));
+        v.addView(mini(ic, 0xFFB8BDD0, 22), new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(15);
+        t.setPadding(dp(10), 0, 0, 0);
+        v.addView(t);
+        v.setOnClickListener(l);
+        return v;
+    }
+
+    android.app.Dialog popup(View content) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        final ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(content, new ViewGroup.LayoutParams(-1, -2));
+        sv.setBackground(pill(cur != null && cur.priv ? PBG : PANEL, 24));
+        sv.setPadding(dp(8), dp(10), dp(8), dp(10));
+        d.setContentView(sv);
+        android.view.Window w = d.getWindow();
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        w.setLayout(dp(300), -2);
+        w.setGravity(Gravity.TOP | Gravity.END);
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.x = dp(10);
+        lp.y = dp(52);
+        w.setAttributes(lp);
+        if (cur != null && cur.priv) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        sv.setPivotX(dp(280));
+        sv.setPivotY(0);
+        sv.setAlpha(0f);
+        sv.setScaleX(0.86f);
+        sv.setScaleY(0.86f);
+        d.setOnShowListener(x -> sv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
+                .setInterpolator(new DecelerateInterpolator(1.5f)).start());
+        return d;
+    }
+
+    void pageMenu() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog dlg = popup(box);
+        box.addView(mrow("refresh", "Обновить", null, v -> { dlg.dismiss(); cur.web.reload(); }));
+        box.addView(mrow("share", "Поделиться", null, v -> { dlg.dismiss(); shareUrl(); }));
+        box.addView(mrow("bookmark", "Добавить в закладки", null, v -> { dlg.dismiss(); addBookmark(); }));
+        box.addView(mrow("search", "Найти на странице", null, v -> { dlg.dismiss(); showFind(); }));
+        final android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(cur.desktop);
+        sw.setClickable(false);
+        box.addView(mrow("desktop", "Версия для ПК", sw, v -> {
+            cur.desktop = !cur.desktop;
+            sw.setChecked(cur.desktop);
+            applyTab(cur);
+            if (cur.url != null && !cur.url.isEmpty()) cur.web.reload();
+        }));
+        box.addView(mrow("zoom", "Масштаб", gray(sp.getInt("zoom", 100) + "%"), v -> { dlg.dismiss(); zoomDialog(); }));
+        box.addView(mrow("download", "Сохранить как PDF", null, v -> { dlg.dismiss(); savePdf(); }));
+        box.addView(mrow("camera", "Сделать снимок", null, v -> { dlg.dismiss(); shot(); }));
+        box.addView(mrow("full", "Полный экран", null, v -> { dlg.dismiss(); toggleFull(); }));
+        dlg.show();
+    }
+
+    void buildChips() {
+        if (chips == null) return;
+        boolean any = dlFilter.equals("Все");
+        for (Dl d : dls) if (d.cat.equals(dlFilter)) any = true;
+        if (!any) dlFilter = "Все";
+        chips.removeAllViews();
+        for (final String c : CATS) {
+            int n = 0;
+            for (Dl d : dls) if (c.equals("Все") || d.cat.equals(c)) n++;
+            if (n == 0 && !c.equals("Все")) continue;
+            TextView t = new TextView(this);
+            t.setText(c.equals("Все") ? c : c + "  " + n);
+            t.setTextSize(14);
+            t.setPadding(dp(16), dp(8), dp(16), dp(8));
+            boolean sel = c.equals(dlFilter);
+            t.setTextColor(sel ? Color.WHITE : 0xFFB8BDD0);
+            t.setBackground(pill(sel ? ACC : FIELD, 20));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = dp(8);
+            t.setOnClickListener(v -> { dlFilter = c; buildChips(); applyFilter(); });
+            chips.addView(t, lp);
+        }
+    }
+
+    void applyFilter() {
+        if (dlEmpty == null) return;
+        int shown = 0;
+        for (Dl d : dls) {
+            if (d.row == null) continue;
+            boolean ok = dlFilter.equals("Все") || d.cat.equals(dlFilter);
+            d.row.setVisibility(ok ? View.VISIBLE : View.GONE);
+            if (ok) shown++;
+        }
+        dlEmpty.setText(dls.isEmpty() ? "Пока нет загрузок" : "В этой категории пусто");
+        dlEmpty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    int catColor(String cat) {
+        switch (cat) {
+            case "Видео": return 0xFF8E5BD9;
+            case "Музыка": return 0xFFD9588E;
+            case "Картинки": return 0xFF3FA37A;
+            case "Документы": return 0xFF4C8BE0;
+            case "Архивы": return 0xFFD69A3B;
+            case "Приложения": return 0xFF2FA6B8;
+            default: return 0xFF6B7390;
+        }
+    }
+
+    String extOf(String name) {
+        int i = name.lastIndexOf('.');
+        if (i < 0 || i == name.length() - 1) return "FILE";
+        String e = name.substring(i + 1).toUpperCase();
+        return e.length() > 4 ? e.substring(0, 4) : e;
+    }
+
+    String fmtTime(long t) {
+        boolean today = android.text.format.DateUtils.isToday(t);
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat(today ? "HH:mm" : "d MMM, HH:mm", new java.util.Locale("ru"));
+        return (today ? "сегодня, " : "") + f.format(new java.util.Date(t));
     }
 
     String home() { return HOME[sp.getInt("eng", 0)]; }
@@ -1770,6 +2209,7 @@ public class MainActivity extends Activity {
         cm.setAcceptCookie(!sp.getBoolean("all", false));
         for (Tab t : tabs) cm.setAcceptThirdPartyCookies(t.web, !sp.getBoolean("third", true));
         for (Tab tt : tabs) applyTab(tt);
+        updTop();
         bar.setImeOptions(EditorInfo.IME_ACTION_GO | (cur.priv ? 0x1000000 : 0));
         bar.setBackground(pill(cur.priv ? PFIELD : FIELD, 24));
         updateSecure();
