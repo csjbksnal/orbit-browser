@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
         attach(cur);
         applyMode();
         if (sp.getBoolean("tor", false)) setTor(true);
-        else cur.web.loadUrl(home());
+        else start(cur);
     }
 
     void buildSwitcher() {
@@ -244,10 +244,12 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String sc = r.getUrl().getScheme();
+                if ("orbit".equals(sc)) { handleOrbit(r.getUrl(), v); return true; }
                 return !("http".equals(sc) || "https".equals(sc));
             }
             @Override
             public void onPageStarted(WebView v, String u, Bitmap f) {
+                if (u != null && u.startsWith("https://orbit.start")) u = "";
                 t.url = u;
                 if (t == cur && !bar.hasFocus()) bar.setText(label(u));
             }
@@ -307,7 +309,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Отдельный профиль недоступен: куки приватных вкладок общие и сотрутся при закрытии последней", Toast.LENGTH_LONG).show();
         Tab t = createTab(priv);
         select(t);
-        t.web.loadUrl(home());
+        start(t);
     }
 
     void closeTab(Tab t) {
@@ -320,7 +322,7 @@ public class MainActivity extends Activity {
                 if (tabs.get(i).priv == t.priv) { n = tabs.get(i); break; }
             }
             if (n == null && !tabs.isEmpty()) n = tabs.get(tabs.size() - 1);
-            if (n == null) { n = createTab(false); n.web.loadUrl(home()); }
+            if (n == null) { n = createTab(false); start(n); }
             attach(n);
             applyMode();
         }
@@ -437,6 +439,91 @@ public class MainActivity extends Activity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
+    String esc(String x) {
+        return x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    java.util.List<String> recents() {
+        java.util.ArrayList<String> l = new java.util.ArrayList<>();
+        String r = sp.getString("recent", "");
+        if (!r.isEmpty()) for (String x : r.split("\n")) if (!x.isEmpty()) l.add(x);
+        return l;
+    }
+
+    void remember(String q) {
+        if (cur == null || cur.priv) return;
+        java.util.ArrayList<String> l = new java.util.ArrayList<>(recents());
+        l.remove(q);
+        l.add(0, q);
+        while (l.size() > 8) l.remove(l.size() - 1);
+        sp.edit().putString("recent", TextUtils.join("\n", l)).apply();
+    }
+
+    void handleOrbit(Uri u, WebView v) {
+        String cu = v.getUrl();
+        if (cu == null || !cu.startsWith("https://orbit.start")) return;
+        String h = u.getHost();
+        if ("s".equals(h)) {
+            String q = u.getQueryParameter("q");
+            if (q != null) go(q);
+        } else if ("c".equals(h)) {
+            sp.edit().remove("recent").apply();
+            start(cur);
+        } else if ("d".equals(h)) {
+            try {
+                int i = Integer.parseInt(u.getQueryParameter("i"));
+                java.util.ArrayList<String> l = new java.util.ArrayList<>(recents());
+                if (i >= 0 && i < l.size()) l.remove(i);
+                sp.edit().putString("recent", TextUtils.join("\n", l)).apply();
+            } catch (Exception e) { }
+            start(cur);
+        }
+    }
+
+    void start(Tab t) {
+        t.title = "Новая вкладка";
+        t.url = "";
+        boolean p = t.priv;
+        StringBuilder h = new StringBuilder();
+        h.append("<!doctype html><html><head><meta charset=utf-8>");
+        h.append("<meta name=viewport content=\"width=device-width,initial-scale=1\"><title>Новая вкладка</title><style>");
+        h.append("body{margin:0;min-height:100vh;box-sizing:border-box;padding:36px 20px;color:#e8eaf0;font:16px system-ui,sans-serif;background:");
+        h.append(p ? "linear-gradient(160deg,#0d0816,#241838)" : "linear-gradient(160deg,#0f1117,#1b2447)");
+        h.append("}.pl{width:64px;height:64px;margin:12px auto 22px;border-radius:50%;background:linear-gradient(135deg,#8fb0ff,#b38cff);position:relative;box-shadow:0 0 40px #6c8cff88}");
+        h.append(".pl:after{content:'';position:absolute;left:-18px;right:-18px;top:24px;height:16px;border:2px solid #ffffffaa;border-radius:50%;transform:rotate(-20deg)}");
+        h.append("h1{text-align:center;font-size:28px;margin:0 0 24px;letter-spacing:1px}");
+        h.append(".q{width:100%;box-sizing:border-box;padding:16px 22px;border-radius:30px;border:0;background:#ffffff1a;color:#fff;font-size:17px;outline:none}");
+        h.append(".s{margin:28px 6px 8px;color:#8a8fa3;font-size:14px;display:flex;justify-content:space-between}.s a{color:#8fb0ff;text-decoration:none}");
+        h.append(".r{display:flex;align-items:center;margin:6px 0}.t{flex:1;padding:13px 16px;background:#ffffff12;border-radius:16px;color:#e8eaf0;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
+        h.append(".x{padding:12px 14px;color:#8a8fa3;text-decoration:none}.n{color:#8a8fa3;text-align:center;margin-top:30px;line-height:1.5}");
+        h.append(".g{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:8px}");
+        h.append(".k{display:block;text-align:center;padding:14px 4px;background:#ffffff12;border-radius:16px;color:#e8eaf0;text-decoration:none;font-size:13px}");
+        h.append("</style></head><body><div class=pl></div><h1>OrBit</h1>");
+        h.append("<form action=\"orbit://s/\" method=get><input class=q name=q placeholder=\"Поиск или адрес\" autocomplete=off></form>");
+        if (p) {
+            h.append("<p class=n>Приватная вкладка<br>Запросы не сохраняются, куки стираются при закрытии.</p>");
+        } else {
+            java.util.List<String> rs = recents();
+            if (rs.isEmpty()) {
+                h.append("<p class=n>Здесь появятся твои последние запросы.</p>");
+            } else {
+                h.append("<div class=s><span>Недавние запросы</span><a href=\"orbit://c/\">очистить</a></div>");
+                for (int i = 0; i < rs.size(); i++) {
+                    String q = rs.get(i);
+                    h.append("<div class=r><a class=t href=\"orbit://s/?q=").append(Uri.encode(q)).append("\">")
+                            .append(esc(q)).append("</a><a class=x href=\"orbit://d/?i=").append(i).append("\">✕</a></div>");
+                }
+            }
+        }
+        h.append("<div class=s><span>Быстрый доступ</span></div><div class=g>");
+        h.append("<a class=k href=\"https://www.google.com\">Google</a>");
+        h.append("<a class=k href=\"https://www.youtube.com\">YouTube</a>");
+        h.append("<a class=k href=\"https://wikipedia.org\">Wikipedia</a>");
+        h.append("<a class=k href=\"https://github.com\">GitHub</a>");
+        h.append("</div></body></html>");
+        t.web.loadDataWithBaseURL("https://orbit.start/", h.toString(), "text/html", "utf-8", null);
+    }
+
     String home() { return HOME[sp.getInt("eng", 0)]; }
 
     String label(String u) {
@@ -469,16 +556,16 @@ public class MainActivity extends Activity {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             Toast.makeText(this, "Эта версия WebView не поддерживает прокси. Обнови Android System WebView.", Toast.LENGTH_LONG).show();
             sp.edit().putBoolean("tor", false).apply();
-            cur.web.loadUrl(home());
+            start(cur);
             return;
         }
         sp.edit().putBoolean("tor", on).apply();
         if (on) {
             ProxyConfig c = new ProxyConfig.Builder().addProxyRule("socks5://127.0.0.1:9050").build();
-            ProxyController.getInstance().setProxyOverride(c, r -> r.run(), () -> cur.web.loadUrl(home()));
+            ProxyController.getInstance().setProxyOverride(c, r -> r.run(), () -> start(cur));
             Toast.makeText(this, "Tor включён. Запусти Orbot и нажми Start, иначе сайты не откроются.", Toast.LENGTH_LONG).show();
         } else {
-            ProxyController.getInstance().clearProxyOverride(r -> r.run(), () -> cur.web.loadUrl(home()));
+            ProxyController.getInstance().clearProxyOverride(r -> r.run(), () -> start(cur));
             Toast.makeText(this, "Tor выключен", Toast.LENGTH_SHORT).show();
         }
     }
@@ -498,6 +585,7 @@ public class MainActivity extends Activity {
             else if (i == 3) engineDialog();
             else {
                 wipe();
+                sp.edit().remove("recent").apply();
                 Toast.makeText(this, "Очищено", Toast.LENGTH_SHORT).show();
             }
         }).show();
@@ -529,6 +617,7 @@ public class MainActivity extends Activity {
     void go(String t) {
         t = t.trim();
         if (t.isEmpty()) return;
+        remember(t);
         String u;
         if (t.startsWith("https://")) u = t;
         else if (t.startsWith("http://")) u = "https://" + t.substring(7);
