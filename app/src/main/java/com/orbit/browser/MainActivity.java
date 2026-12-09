@@ -636,7 +636,7 @@ public class MainActivity extends Activity {
         return String.format("%d:%02d", sec / 60, sec % 60);
     }
 
-    String dirLabel() {
+    String dirLabelOld() {
         String d = sp.getString("dir", "");
         if (d.isEmpty()) return "не выбрана";
         String l = Uri.parse(d).getLastPathSegment();
@@ -678,7 +678,7 @@ public class MainActivity extends Activity {
         dlDir.setTextColor(0xFF8A8FA3);
         dlDir.setTextSize(13);
         dlDir.setPadding(dp(20), dp(4), dp(20), dp(10));
-        dlDir.setOnClickListener(v -> { pend = null; pickDir(); });
+        dlDir.setOnClickListener(v -> locDialog(null));
         dlView.addView(dlDir, new LinearLayout.LayoutParams(-1, -2));
         ScrollView sv = new ScrollView(this);
         FrameLayout box = new FrameLayout(this);
@@ -833,7 +833,7 @@ public class MainActivity extends Activity {
                     try {
                         String nn = e.getText().toString().trim().replace("/", "_");
                         if (nn.isEmpty()) return;
-                        Uri u = DocumentsContract.renameDocument(getContentResolver(), d.file, nn);
+                        Uri u = renameFile(d.file, nn);
                         if (u != null) { d.file = u; d.name = nn; refreshRow(d); saveHist(); }
                         else Toast.makeText(this, "Не удалось переименовать", Toast.LENGTH_SHORT).show();
                     } catch (Exception ex) {
@@ -894,7 +894,8 @@ public class MainActivity extends Activity {
                 getContentResolver().takePersistableUriPermission(u,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             } catch (Exception e) { }
-            sp.edit().putString("dir", u.toString()).apply();
+            sp.edit().putString("dir", u.toString()).putInt("dmode", 2).apply();
+            if (locAfter != null) { Runnable ra = locAfter; locAfter = null; hnd.post(ra); }
             if (dlShown) dlDir.setText("Папка: " + dirLabel() + "  ·  изменить");
             if (pend != null) {
                 Object[] p = pend;
@@ -919,7 +920,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Такую ссылку скачать нельзя", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (sp.getString("dir", "").isEmpty()) {
+        if (!destReady()) {
             pend = new Object[]{url, ua, cd, mime, len, priv, nm};
             Toast.makeText(this, "Сначала выбери папку для загрузок", Toast.LENGTH_SHORT).show();
             pickDir();
@@ -936,8 +937,8 @@ public class MainActivity extends Activity {
                 .setView(padded(e))
                 .setPositiveButton("Скачать", (x, i) -> startDl(url, ua, mime, priv, e.getText().toString(), len))
                 .setNeutralButton("Папка", (x, i) -> {
-                    pend = new Object[]{url, ua, cd, mime, len, priv, e.getText().toString()};
-                    pickDir();
+                    final String cur2 = e.getText().toString();
+                    locDialog(() -> askDownload(url, ua, cd, mime, len, priv, cur2));
                 })
                 .setNegativeButton("Отмена", null).show();
     }
@@ -976,9 +977,9 @@ public class MainActivity extends Activity {
                 int code = c.getResponseCode();
                 if (code / 100 != 2) throw new IOException("HTTP " + code);
                 if (d.total <= 0) d.total = c.getContentLength();
-                Uri tree = Uri.parse(sp.getString("dir", ""));
-                Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
-                Uri doc = DocumentsContract.createDocument(getContentResolver(), parent, d.mime, d.name);
+                Uri doc = createDest(d);
+                
+                
                 if (doc == null) throw new IOException("не удалось создать файл");
                 d.file = doc;
                 InputStream in = c.getInputStream();
@@ -995,7 +996,7 @@ public class MainActivity extends Activity {
                     try { in.close(); } catch (Exception e2) { }
                 }
                 if (d.cancel) {
-                    try { DocumentsContract.deleteDocument(getContentResolver(), doc); } catch (Exception e3) { }
+                    delFile(doc);
                     d.state = 3;
                 } else {
                     d.total = d.done;
@@ -1004,7 +1005,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 d.err = e.getMessage() == null ? e.toString() : e.getMessage();
                 if (d.file != null) {
-                    try { DocumentsContract.deleteDocument(getContentResolver(), d.file); } catch (Exception e4) { }
+                    delFile(d.file);
                 }
                 d.state = d.cancel ? 3 : 2;
             } finally {
@@ -1034,6 +1035,143 @@ public class MainActivity extends Activity {
             }
             nm.notify(d.nid, b.build());
         } catch (Exception e) { }
+    }
+
+    
+    Runnable locAfter;
+
+    boolean destReady() {
+        if (Build.VERSION.SDK_INT >= 29 && sp.getInt("dmode", 0) < 2) return true;
+        return !sp.getString("dir", "").isEmpty();
+    }
+
+    String customLabel() {
+        String d = sp.getString("dir", "");
+        if (d.isEmpty()) return "не выбрана";
+        String l = Uri.parse(d).getLastPathSegment();
+        return l == null ? d : l.replace("primary:", "Память телефона/");
+    }
+
+    String dirLabel() {
+        int m = sp.getInt("dmode", 0);
+        String sfx = sp.getBoolean("sort", false) ? "/по типам" : "";
+        if (Build.VERSION.SDK_INT >= 29 && m < 2) return (m == 1 ? "Загрузки/OrBit" : "Загрузки") + sfx;
+        return customLabel() + sfx;
+    }
+
+    String sortName(String name, String mime) {
+        String n = name.toLowerCase();
+        String m = mime == null ? "" : mime;
+        if (m.startsWith("video/")) return "Видео";
+        if (m.startsWith("audio/")) return "Музыка";
+        if (m.startsWith("image/")) return "Картинки";
+        if (n.endsWith(".apk") || n.endsWith(".xapk") || n.endsWith(".apks")) return "Приложения";
+        String[] arc = {".zip", ".rar", ".7z", ".tar", ".gz"};
+        for (String x : arc) if (n.endsWith(x)) return "Архивы";
+        String[] doc = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".epub", ".fb2"};
+        for (String x : doc) if (n.endsWith(x)) return "Документы";
+        return "Другое";
+    }
+
+    Uri subDir(Uri tree, Uri parent, String nm) throws IOException {
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent));
+        android.database.Cursor c = getContentResolver().query(kids, new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null);
+        if (c != null) {
+            try {
+                while (c.moveToNext()) {
+                    if (nm.equals(c.getString(1)) && DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2)))
+                        return DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+                }
+            } finally { c.close(); }
+        }
+        Uri n = DocumentsContract.createDocument(getContentResolver(), parent, DocumentsContract.Document.MIME_TYPE_DIR, nm);
+        if (n == null) throw new IOException("не удалось создать папку");
+        return n;
+    }
+
+    Uri createDest(Dl d) throws IOException {
+        String sub = sp.getBoolean("sort", false) ? sortName(d.name, d.mime) : null;
+        int m = sp.getInt("dmode", 0);
+        if (Build.VERSION.SDK_INT >= 29 && m < 2) {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, d.name);
+            v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, d.mime);
+            v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                    (m == 1 ? "Download/OrBit" : "Download") + (sub == null ? "" : "/" + sub));
+            Uri u = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (u == null) throw new IOException("не удалось создать файл");
+            return u;
+        }
+        Uri tree = Uri.parse(sp.getString("dir", ""));
+        Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        if (sub != null) parent = subDir(tree, parent, sub);
+        Uri doc = DocumentsContract.createDocument(getContentResolver(), parent, d.mime, d.name);
+        if (doc == null) throw new IOException("не удалось создать файл");
+        return doc;
+    }
+
+    void delFile(Uri u) {
+        try {
+            if ("media".equals(u.getAuthority())) getContentResolver().delete(u, null, null);
+            else DocumentsContract.deleteDocument(getContentResolver(), u);
+        } catch (Exception e) { }
+    }
+
+    Uri renameFile(Uri u, String nn) throws Exception {
+        if ("media".equals(u.getAuthority())) {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, nn);
+            return getContentResolver().update(u, v, null, null) > 0 ? u : null;
+        }
+        return DocumentsContract.renameDocument(getContentResolver(), u, nn);
+    }
+
+    void locDialog(final Runnable after) {
+        final boolean modern = Build.VERSION.SDK_INT >= 29;
+        int cm = modern ? Math.min(sp.getInt("dmode", 0), 2) : 2;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+        String[] t = {"Загрузки\nстандартная папка Download",
+                "Загрузки / OrBit\nотдельная папка внутри Download",
+                "Своя папка\n" + customLabel()};
+        for (int k = 0; k < 3; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            rb.setId(100 + k);
+            rb.setText(t[k]);
+            rb.setTextColor(Color.WHITE);
+            rb.setTextSize(15);
+            rb.setPadding(dp(6), dp(8), 0, dp(8));
+            if (!modern && k < 2) rb.setEnabled(false);
+            g.addView(rb);
+        }
+        g.check(100 + cm);
+        box.addView(g);
+        final android.widget.CheckBox cb = new android.widget.CheckBox(this);
+        cb.setText("Раскладывать по папкам: Видео, Музыка, Картинки, Документы, Архивы, Приложения");
+        cb.setTextColor(Color.WHITE);
+        cb.setTextSize(14);
+        cb.setChecked(sp.getBoolean("sort", false));
+        cb.setPadding(dp(6), dp(12), 0, dp(4));
+        box.addView(cb);
+        new AlertDialog.Builder(this).setTitle("Куда скачивать").setView(padded(box))
+                .setPositiveButton("Готово", (x, i) -> {
+                    int m = g.getCheckedRadioButtonId() - 100;
+                    sp.edit().putInt("dmode", m).putBoolean("sort", cb.isChecked()).apply();
+                    if (m == 2 && sp.getString("dir", "").isEmpty()) { locAfter = after; pickDir(); return; }
+                    dlDir.setText("Папка: " + dirLabel() + "  ·  изменить");
+                    if (after != null) after.run();
+                })
+                .setNeutralButton("Выбрать папку…", (x, i) -> {
+                    sp.edit().putBoolean("sort", cb.isChecked()).apply();
+                    locAfter = after;
+                    pickDir();
+                })
+                .setNegativeButton("Отмена", (x, i) -> { if (after != null) after.run(); })
+                .show();
     }
 
     String home() { return HOME[sp.getInt("eng", 0)]; }
