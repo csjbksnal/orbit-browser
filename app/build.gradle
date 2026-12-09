@@ -10,4 +10,4 @@ android {
         versionName '2.0'
     }
 }
-dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+dependencies { implementation 'androidx.webkit:webkit:1.12.0' }
