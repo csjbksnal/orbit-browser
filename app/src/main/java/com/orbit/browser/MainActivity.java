@@ -927,6 +927,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (nm == null) nm = URLUtil.guessFileName(url, cd, mime);
+        if (nm.toLowerCase().endsWith(".bin") && (mime == null || mime.isEmpty() || mime.contains("octet-stream")))
+            nm = nm.substring(0, nm.length() - 4);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 5);
         final EditText e = new EditText(this);
@@ -977,12 +979,22 @@ public class MainActivity extends Activity {
                 int code = c.getResponseCode();
                 if (code / 100 != 2) throw new IOException("HTTP " + code);
                 if (d.total <= 0) d.total = c.getContentLength();
+                java.io.BufferedInputStream in0 = new java.io.BufferedInputStream(c.getInputStream(), 65536);
+                in0.mark(65536);
+                byte[] head = new byte[65536];
+                int hn = 0, rr;
+                while (hn < head.length && (rr = in0.read(head, hn, head.length - hn)) > 0) hn += rr;
+                in0.reset();
+                final InputStream inS = in0;
+                fixName(d, head, hn);
+                runOnUiThread(() -> refreshRow(d));
                 Uri doc = createDest(d);
+                doc = fixCreated(doc, d);
                 
                 
                 if (doc == null) throw new IOException("не удалось создать файл");
                 d.file = doc;
-                InputStream in = c.getInputStream();
+                InputStream in = inS;
                 OutputStream out = getContentResolver().openOutputStream(doc);
                 byte[] buf = new byte[65536];
                 int n;
@@ -1172,6 +1184,75 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Отмена", (x, i) -> { if (after != null) after.run(); })
                 .show();
+    }
+
+    
+    boolean sig(byte[] h, int n, int off, String t) {
+        if (n < off + t.length()) return false;
+        for (int i = 0; i < t.length(); i++) if ((h[off + i] & 0xFF) != t.charAt(i)) return false;
+        return true;
+    }
+
+    void fixName(Dl d, byte[] h, int n) {
+        String nm = d.name;
+        int dot = nm.lastIndexOf('.');
+        String ext = dot >= 0 ? nm.substring(dot + 1).toLowerCase() : "";
+        if (ext.equals("bin")) { nm = nm.substring(0, dot); ext = ""; }
+        boolean unknown = ext.isEmpty() || ext.length() > 5 || !ext.matches("[a-z0-9]+") || ext.matches("\\d+");
+        if (!unknown) {
+            String mm = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (mm != null) d.mime = mm;
+            d.name = nm;
+            return;
+        }
+        String e = null, m = null;
+        if (sig(h, n, 0, "PK\u0003\u0004")) {
+            String t = new String(h, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+            if (t.contains("AndroidManifest.xml")) { e = "apk"; m = "application/vnd.android.package-archive"; }
+            else if (t.contains("word/")) { e = "docx"; m = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"; }
+            else if (t.contains("xl/")) { e = "xlsx"; m = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"; }
+            else if (t.contains("ppt/")) { e = "pptx"; m = "application/vnd.openxmlformats-officedocument.presentationml.presentation"; }
+            else { e = "zip"; m = "application/zip"; }
+        }
+        else if (sig(h, n, 0, "%PDF")) { e = "pdf"; m = "application/pdf"; }
+        else if (sig(h, n, 1, "PNG")) { e = "png"; m = "image/png"; }
+        else if (sig(h, n, 0, "GIF8")) { e = "gif"; m = "image/gif"; }
+        else if (n > 3 && (h[0] & 0xFF) == 0xFF && (h[1] & 0xFF) == 0xD8 && (h[2] & 0xFF) == 0xFF) { e = "jpg"; m = "image/jpeg"; }
+        else if (sig(h, n, 0, "Rar!")) { e = "rar"; m = "application/vnd.rar"; }
+        else if (n > 4 && (h[0] & 0xFF) == 0x37 && (h[1] & 0xFF) == 0x7A && (h[2] & 0xFF) == 0xBC && (h[3] & 0xFF) == 0xAF) { e = "7z"; m = "application/x-7z-compressed"; }
+        else if (n > 2 && (h[0] & 0xFF) == 0x1F && (h[1] & 0xFF) == 0x8B) { e = "gz"; m = "application/gzip"; }
+        else if (sig(h, n, 0, "ID3")) { e = "mp3"; m = "audio/mpeg"; }
+        else if (sig(h, n, 4, "ftyp")) { e = "mp4"; m = "video/mp4"; }
+        else if (sig(h, n, 0, "OggS")) { e = "ogg"; m = "audio/ogg"; }
+        else if (sig(h, n, 0, "fLaC")) { e = "flac"; m = "audio/flac"; }
+        if (e != null) { nm = nm + "." + e; d.mime = m; }
+        else d.mime = "application/octet-stream";
+        d.name = nm;
+    }
+
+    Uri fixCreated(Uri u, Dl d) {
+        try {
+            String real = dispName(u);
+            if (real != null && !real.equals(d.name) && real.equals(d.name + ".bin")) {
+                try {
+                    Uri nu = renameFile(u, d.name);
+                    if (nu != null) u = nu;
+                } catch (Exception e) { }
+                real = dispName(u);
+            }
+            if (real != null) d.name = real;
+        } catch (Exception e) { }
+        return u;
+    }
+
+    String dispName(Uri u) {
+        android.database.Cursor c = null;
+        try {
+            c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception e) { }
+        finally { if (c != null) c.close(); }
+        return null;
     }
 
     String home() { return HOME[sp.getInt("eng", 0)]; }
