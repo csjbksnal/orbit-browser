@@ -174,7 +174,7 @@ public class MainActivity extends Activity {
         nav.setBackgroundColor(PANEL);
         nav.addView(icoBtn("back", v -> { if (cur.web.canGoBack()) cur.web.goBack(); }), new LinearLayout.LayoutParams(0, -1, 1f));
         nav.addView(icoBtn("fwd", v -> { if (cur.web.canGoForward()) cur.web.goForward(); }), new LinearLayout.LayoutParams(0, -1, 1f));
-        nav.addView(icoBtn("search", v -> focusBar()), new LinearLayout.LayoutParams(0, -1, 1f));
+        nav.addView(navCenter(), new LinearLayout.LayoutParams(0, -1, 1f));
         LinearLayout holder = new LinearLayout(this);
         holder.setGravity(Gravity.CENTER);
         holder.setOnClickListener(v -> showSwitcher(cur.priv));
@@ -1989,6 +1989,10 @@ public class MainActivity extends Activity {
                 case "up": poly(c, k, 6, 15, 12, 9, 18, 15); break;
                 case "down": poly(c, k, 6, 9, 12, 15, 18, 9); break;
                 case "folder": poly(c, k, 3, 6, 9, 6, 11, 9, 21, 9, 21, 19, 3, 19, 3, 6); break;
+                case "home":
+                    poly(c, k, 3.5f, 11, 12, 4, 20.5f, 11);
+                    poly(c, k, 6, 9.5f, 6, 20, 10, 20, 10, 14.5f, 14, 14.5f, 14, 20, 18, 20, 18, 9.5f);
+                    break;
                 default: break;
             }
             c.restore();
@@ -2014,9 +2018,13 @@ public class MainActivity extends Activity {
     }
 
     void updTop() {
-        if (pageDots == null || cur == null) return;
+        if (cur == null) return;
         boolean on = cur.url != null && !cur.url.isEmpty();
-        pageDots.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (pageDots != null) pageDots.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (navSearch != null && navHome != null) {
+            navSearch.setVisibility(on ? View.GONE : View.VISIBLE);
+            navHome.setVisibility(on ? View.VISIBLE : View.GONE);
+        }
     }
 
     String ver() {
@@ -2253,6 +2261,24 @@ public class MainActivity extends Activity {
         h.append("render();window.addEventListener('pageshow',render)})();</script>");
         h.append("</body></html>");
         return h.toString();
+    }
+
+    
+    Ico navSearch, navHome;
+
+    View navCenter() {
+        FrameLayout f = new FrameLayout(this);
+        navSearch = icoBtn("search", v -> focusBar());
+        navHome = icoBtn("home", v -> {
+            hideFind();
+            bar.clearFocus();
+            hideKb();
+            start(cur);
+        });
+        navHome.setVisibility(View.GONE);
+        f.addView(navSearch, new FrameLayout.LayoutParams(-1, -1));
+        f.addView(navHome, new FrameLayout.LayoutParams(-1, -1));
+        return f;
     }
 
     String home() { return HOME[sp.getInt("eng", 0)]; }
