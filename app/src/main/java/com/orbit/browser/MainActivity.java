@@ -288,7 +288,21 @@ public class MainActivity extends Activity {
             }
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                if (sp.getBoolean("ads", true) && isAd(r.getUrl().getHost()))
+                Uri ru = r.getUrl();
+                String hh = ru.getHost();
+                if ("orbit.start".equals(hh)) {
+                    String pth = ru.getPath();
+                    if (r.isForMainFrame() && (pth == null || pth.isEmpty() || pth.equals("/"))) {
+                        try {
+                            java.util.HashMap<String, String> hd = new java.util.HashMap<>();
+                            hd.put("Cache-Control", "no-store");
+                            return new android.webkit.WebResourceResponse("text/html", "utf-8", 200, "OK", hd,
+                                    new java.io.ByteArrayInputStream(startHtml(t.priv).getBytes("UTF-8")));
+                        } catch (Exception e) { }
+                    }
+                    return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                }
+                if (sp.getBoolean("ads", true) && isAd(hh))
                     return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
                 return null;
             }
@@ -319,6 +333,7 @@ public class MainActivity extends Activity {
                 if (ti != null && !ti.isEmpty()) t.title = ti;
             }
         });
+        t.web.addJavascriptInterface(new Bridge(t), "Orbit");
         t.web.setDownloadListener((u, ua, cd, mime, len) -> askDownload(u, ua, cd, mime, len, t.priv, null));
         tabs.add(t);
         return t;
@@ -539,7 +554,7 @@ public class MainActivity extends Activity {
 
     void handleOrbit(Uri u, WebView v) {
         String cu = v.getUrl();
-        if (cu == null || !cu.startsWith("https://orbit.start")) return;
+        if (cur == null || cur.url == null || !cur.url.isEmpty()) return;
         String h = u.getHost();
         if ("s".equals(h)) {
             String q = u.getQueryParameter("q");
@@ -1423,12 +1438,13 @@ public class MainActivity extends Activity {
     }
 
         void focusBar() {
+        if (cur != null) cur.web.clearFocus();
         bar.requestFocus();
         bar.selectAll();
         bar.postDelayed(() -> {
             android.view.inputmethod.InputMethodManager m = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            m.showSoftInput(bar, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-        }, 100);
+            m.showSoftInput(bar, 0);
+        }, 150);
     }
 
     void toggleFull() {
@@ -1784,62 +1800,7 @@ public class MainActivity extends Activity {
         void start(Tab t) {
         t.title = "Новая вкладка";
         t.url = "";
-        boolean p = t.priv;
-        StringBuilder h = new StringBuilder();
-        h.append("<!doctype html><html><head><meta charset='utf-8'>");
-        h.append("<meta name='viewport' content='width=device-width,initial-scale=1'><title>Новая вкладка</title><style>");
-        h.append("*{-webkit-tap-highlight-color:transparent;box-sizing:border-box}");
-        h.append("body{margin:0;min-height:100vh;padding:34px 20px 48px;color:#e8eaf0;font:16px system-ui,sans-serif;background:");
-        h.append(p ? "radial-gradient(120% 60% at 50% 0%,#2b1a47,#0d0816 70%)" : "radial-gradient(120% 60% at 50% 0%,#1e2750,#0f1117 70%)");
-        h.append(";background-attachment:fixed}");
-        h.append("@keyframes f{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}");
-        h.append("@keyframes gl{0%,100%{filter:drop-shadow(0 0 6px #6c8cff55)}50%{filter:drop-shadow(0 0 16px #8f7cffaa)}}");
-        h.append(".a{animation:f .55s cubic-bezier(.2,.7,.2,1) both}.lo{animation:gl 4s ease-in-out infinite}");
-        h.append(".lg{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0 26px}h1{font-size:26px;margin:0;font-weight:600;letter-spacing:.5px}");
-        h.append(".q{width:100%;padding:16px 22px;border-radius:30px;border:1px solid #ffffff14;background:#ffffff14;color:#fff;font-size:17px;outline:none;transition:background .2s,border-color .2s}");
-        h.append(".q:focus{background:#ffffff22;border-color:#6c8cff99}");
-        h.append(".g{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 6px;margin-top:34px}");
-        h.append(".k{display:flex;flex-direction:column;align-items:center;min-width:0;text-decoration:none;color:#e8eaf0;font-size:12px}");
-        h.append(".k i{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:600 24px system-ui;font-style:normal;color:#fff;box-shadow:0 6px 16px #0007;transition:transform .18s}");
-        h.append(".k:active i{transform:scale(.9)}.k b{margin-top:8px;font-weight:400;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
-        h.append(".s{margin:34px 6px 10px;color:#8a8fa3;font-size:14px;display:flex;justify-content:space-between}.s a{color:#8fb0ff;text-decoration:none}");
-        h.append(".r{display:flex;align-items:center;margin:6px 0}.t{flex:1;min-width:0;padding:13px 16px;background:#ffffff12;border-radius:16px;color:#e8eaf0;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
-        h.append(".x{padding:12px 14px;color:#8a8fa3;text-decoration:none;font-size:20px}.n{color:#8a8fa3;text-align:center;margin-top:36px;line-height:1.55}");
-        h.append("</style></head><body>");
-        h.append("<div class='lg a'><svg class='lo' width='46' height='46' viewBox='0 0 64 64'><defs><radialGradient id='g' cx='35%' cy='30%' r='75%'><stop offset='0' stop-color='#d6e2ff'/><stop offset='.55' stop-color='#8fa8ff'/><stop offset='1' stop-color='#6a4fd0'/></radialGradient></defs>");
-        h.append("<g transform='rotate(-22 32 32)'><path d='M5 32a27 9 0 0 1 54 0' fill='none' stroke='#b9c8ff' stroke-opacity='.5' stroke-width='2.6' stroke-linecap='round'/>");
-        h.append("<circle cx='32' cy='32' r='14' fill='url(#g)'/>");
-        h.append("<path d='M5 32a27 9 0 0 0 54 0' fill='none' stroke='#ffffff' stroke-width='2.8' stroke-linecap='round'/></g></svg><h1>OrBit</h1></div>");
-        h.append("<form class='a' style='animation-delay:60ms' action='https://orbit.start/s' method='get'><input class='q' name='q' placeholder='Поиск или адрес' autocomplete='off' enterkeyhint='search'></form>");
-        h.append("<div class='g'>");
-        String[][] sites = {{"Google", "https://www.google.com"}, {"YouTube", "https://www.youtube.com"},
-                {"Wikipedia", "https://wikipedia.org"}, {"GitHub", "https://github.com"}};
-        int n = 0;
-        for (String[] d : sites) h.append(dial(d[0], d[1], n++));
-        if (!p) {
-            for (String[] b : bms()) {
-                if (n >= 12) break;
-                h.append(dial(b[0].isEmpty() ? label(b[1]) : b[0], b[1], n++));
-            }
-        }
-        h.append("</div>");
-        if (p) {
-            h.append("<p class='n a'>Приватная вкладка<br>Запросы не сохраняются, куки стираются при закрытии.</p>");
-        } else {
-            java.util.List<String> rs = recents();
-            if (rs.isEmpty()) {
-                h.append("<p class='n a'>Здесь появятся твои последние запросы.</p>");
-            } else {
-                h.append("<div class='s'><span>Недавние запросы</span><a href='https://orbit.start/c'>очистить</a></div>");
-                for (int i = 0; i < rs.size(); i++) {
-                    String q = rs.get(i);
-                    h.append("<div class='r a' style='animation-delay:").append(80 + i * 30).append("ms'><a class='t' href='https://orbit.start/s?q=").append(Uri.encode(q)).append("'>")
-                            .append(esc(q)).append("</a><a class='x' href='https://orbit.start/d?i=").append(i).append("'>×</a></div>");
-                }
-            }
-        }
-        h.append("</body></html>");
-        t.web.loadDataWithBaseURL("https://orbit.start/", h.toString(), "text/html", "utf-8", null);
+        t.web.loadUrl("https://orbit.start/");
         if (t == cur) updTop();
     }
 
@@ -2195,6 +2156,105 @@ public class MainActivity extends Activity {
         return (today ? "сегодня, " : "") + f.format(new java.util.Date(t));
     }
 
+    
+    void hideKb() {
+        try {
+            android.view.inputmethod.InputMethodManager m = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            m.hideSoftInputFromWindow(bar.getWindowToken(), 0);
+        } catch (Exception e) { }
+    }
+
+    class Bridge {
+        final Tab t;
+        Bridge(Tab t) { this.t = t; }
+
+        boolean ok() { return t.url != null && t.url.isEmpty(); }
+
+        @android.webkit.JavascriptInterface
+        public String recents() {
+            if (!ok() || t.priv) return "[]";
+            return new JSONArray(MainActivity.this.recents()).toString();
+        }
+
+        @android.webkit.JavascriptInterface
+        public void search(final String q) {
+            if (!ok() || q == null) return;
+            runOnUiThread(() -> { if (t == cur) go(q); });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void del(int i) {
+            if (!ok() || t.priv) return;
+            java.util.ArrayList<String> l = new java.util.ArrayList<>(MainActivity.this.recents());
+            if (i >= 0 && i < l.size()) l.remove(i);
+            sp.edit().putString("recent", TextUtils.join("\n", l)).apply();
+        }
+
+        @android.webkit.JavascriptInterface
+        public void clear() {
+            if (!ok() || t.priv) return;
+            sp.edit().remove("recent").apply();
+        }
+    }
+
+    String startHtml(boolean p) {
+        StringBuilder h = new StringBuilder();
+        h.append("<!doctype html><html><head><meta charset='utf-8'>");
+        h.append("<meta name='viewport' content='width=device-width,initial-scale=1'><title>Новая вкладка</title><style>");
+        h.append("*{-webkit-tap-highlight-color:transparent;box-sizing:border-box}");
+        h.append("body{margin:0;min-height:100vh;padding:34px 20px 48px;color:#e8eaf0;font:16px system-ui,sans-serif;background:");
+        h.append(p ? "radial-gradient(120% 60% at 50% 0%,#2b1a47,#0d0816 70%)" : "radial-gradient(120% 60% at 50% 0%,#1e2750,#0f1117 70%)");
+        h.append(";background-attachment:fixed}");
+        h.append("@keyframes f{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}");
+        h.append("@keyframes gl{0%,100%{filter:drop-shadow(0 0 6px #6c8cff55)}50%{filter:drop-shadow(0 0 16px #8f7cffaa)}}");
+        h.append(".a{animation:f .55s cubic-bezier(.2,.7,.2,1) both}.lo{animation:gl 4s ease-in-out infinite}");
+        h.append(".lg{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0 26px}h1{font-size:26px;margin:0;font-weight:600;letter-spacing:.5px}");
+        h.append(".q{width:100%;padding:16px 22px;border-radius:30px;border:1px solid #ffffff14;background:#ffffff14;color:#fff;font-size:17px;outline:none;transition:background .2s,border-color .2s}");
+        h.append(".q:focus{background:#ffffff22;border-color:#6c8cff99}");
+        h.append(".g{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 6px;margin-top:34px}");
+        h.append(".k{display:flex;flex-direction:column;align-items:center;min-width:0;text-decoration:none;color:#e8eaf0;font-size:12px}");
+        h.append(".k i{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:600 24px system-ui;font-style:normal;color:#fff;box-shadow:0 6px 16px #0007;transition:transform .18s}");
+        h.append(".k:active i{transform:scale(.9)}.k b{margin-top:8px;font-weight:400;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
+        h.append(".s{margin:34px 6px 10px;color:#8a8fa3;font-size:14px;display:flex;justify-content:space-between}.s a{color:#8fb0ff;text-decoration:none}");
+        h.append(".r{display:flex;align-items:center;margin:6px 0}.t{flex:1;min-width:0;padding:13px 16px;background:#ffffff12;border-radius:16px;color:#e8eaf0;text-decoration:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}");
+        h.append(".x{padding:12px 14px;color:#8a8fa3;text-decoration:none;font-size:20px}.n{color:#8a8fa3;text-align:center;margin-top:36px;line-height:1.55}");
+        h.append("</style></head><body>");
+        h.append("<div class='lg a'><svg class='lo' width='46' height='46' viewBox='0 0 64 64'><defs><radialGradient id='g' cx='35%' cy='30%' r='75%'><stop offset='0' stop-color='#d6e2ff'/><stop offset='.55' stop-color='#8fa8ff'/><stop offset='1' stop-color='#6a4fd0'/></radialGradient></defs>");
+        h.append("<g transform='rotate(-22 32 32)'><path d='M5 32a27 9 0 0 1 54 0' fill='none' stroke='#b9c8ff' stroke-opacity='.5' stroke-width='2.6' stroke-linecap='round'/>");
+        h.append("<circle cx='32' cy='32' r='14' fill='url(#g)'/>");
+        h.append("<path d='M5 32a27 9 0 0 0 54 0' fill='none' stroke='#ffffff' stroke-width='2.8' stroke-linecap='round'/></g></svg><h1>OrBit</h1></div>");
+        h.append("<form id='f' class='a' style='animation-delay:60ms' action='https://orbit.start/s' method='get'><input class='q' id='q' name='q' placeholder='Поиск или адрес' autocomplete='off' enterkeyhint='search'></form>");
+        h.append("<div class='g'>");
+        String[][] sites = {{"Google", "https://www.google.com"}, {"YouTube", "https://www.youtube.com"},
+                {"Wikipedia", "https://wikipedia.org"}, {"GitHub", "https://github.com"}};
+        int n = 0;
+        for (String[] d : sites) h.append(dial(d[0], d[1], n++));
+        if (!p) {
+            for (String[] b : bms()) {
+                if (n >= 12) break;
+                h.append(dial(b[0].isEmpty() ? label(b[1]) : b[0], b[1], n++));
+            }
+        }
+        h.append("</div><div id='rc'></div>");
+        h.append("<script>(function(){var P=" + p + ";");
+        h.append("function $(i){return document.getElementById(i)}");
+        h.append("$('f').addEventListener('submit',function(e){var v=$('q').value.trim();if(window.Orbit){e.preventDefault();if(v)Orbit.search(v);}});");
+        h.append("function mk(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e}");
+        h.append("function render(){var b=$('rc');b.innerHTML='';");
+        h.append("if(P){var n=mk('p','n a');n.innerHTML='Приватная вкладка<br>Запросы не сохраняются, куки стираются при закрытии.';b.appendChild(n);return}");
+        h.append("var a=[];try{a=JSON.parse(Orbit.recents())}catch(e){}");
+        h.append("if(!a.length){b.appendChild(mk('p','n a','Здесь появятся твои последние запросы.'));return}");
+        h.append("var s=mk('div','s');s.appendChild(mk('span','','Недавние запросы'));var c=mk('a','','очистить');c.href='#';");
+        h.append("c.onclick=function(e){e.preventDefault();Orbit.clear();render()};s.appendChild(c);b.appendChild(s);");
+        h.append("a.forEach(function(q,i){var r=mk('div','r a');r.style.animationDelay=(80+i*30)+'ms';");
+        h.append("var t=mk('a','t',q);t.href='#';t.onclick=function(e){e.preventDefault();Orbit.search(q)};");
+        h.append("var x=mk('a','x','×');x.href='#';x.onclick=function(e){e.preventDefault();Orbit.del(i);render()};");
+        h.append("r.appendChild(t);r.appendChild(x);b.appendChild(r)})}");
+        h.append("render();window.addEventListener('pageshow',render)})();</script>");
+        h.append("</body></html>");
+        return h.toString();
+    }
+
     String home() { return HOME[sp.getInt("eng", 0)]; }
 
     String label(String u) {
@@ -2299,6 +2359,7 @@ public class MainActivity extends Activity {
         else if (!t.contains(" ") && t.contains(".")) u = "https://" + t;
         else u = SEARCH[sp.getInt("eng", 0)] + Uri.encode(t);
         cur.web.loadUrl(u);
+        hideKb();
     }
 
     @Override
