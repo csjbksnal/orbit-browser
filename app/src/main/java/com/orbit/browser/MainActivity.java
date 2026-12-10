@@ -618,7 +618,7 @@ public class MainActivity extends Activity {
         h.append(".x{padding:12px 14px;color:#8a8fa3;text-decoration:none}.n{color:#8a8fa3;text-align:center;margin-top:30px;line-height:1.5}");
         h.append(".g{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:8px}");
         h.append(".k{display:block;text-align:center;padding:14px 4px;background:#ffffff12;border-radius:16px;color:#e8eaf0;text-decoration:none;font-size:13px}");
-        h.append("</style></head><body><div class=pl></div><h1>OrBit</h1>");
+        h.append("</style></head><body><div class=pl></div><h1>OrBit Lite</h1>");
         h.append("<form action=\"orbit://s/\" method=get><input class=q name=q placeholder=\"Поиск или адрес\" autocomplete=off></form>");
         if (p) {
             h.append("<p class=n>Приватная вкладка<br>Запросы не сохраняются, куки стираются при закрытии.</p>");
@@ -1787,7 +1787,7 @@ public class MainActivity extends Activity {
             sp.edit().remove("recent").apply();
             toast("Очищено");
         }));
-        TextView vt = gray("OrBit " + ver());
+        TextView vt = gray("OrBit Lite " + ver());
         vt.setTextSize(12);
         vt.setGravity(Gravity.CENTER);
         vt.setPadding(0, dp(10), 0, dp(2));
@@ -2314,7 +2314,7 @@ public class MainActivity extends Activity {
         h.append("<div class='lg a'><svg class='lo' width='46' height='46' viewBox='0 0 64 64'><defs><radialGradient id='g' cx='35%' cy='30%' r='75%'><stop offset='0' stop-color='#d6e2ff'/><stop offset='.55' stop-color='#8fa8ff'/><stop offset='1' stop-color='#6a4fd0'/></radialGradient></defs>");
         h.append("<g transform='rotate(-22 32 32)'><path d='M5 32a27 9 0 0 1 54 0' fill='none' stroke='#b9c8ff' stroke-opacity='.5' stroke-width='2.6' stroke-linecap='round'/>");
         h.append("<circle cx='32' cy='32' r='14' fill='url(#g)'/>");
-        h.append("<path d='M5 32a27 9 0 0 0 54 0' fill='none' stroke='#ffffff' stroke-width='2.8' stroke-linecap='round'/></g></svg><h1>OrBit</h1></div>");
+        h.append("<path d='M5 32a27 9 0 0 0 54 0' fill='none' stroke='#ffffff' stroke-width='2.8' stroke-linecap='round'/></g></svg><h1>OrBit Lite</h1></div>");
         h.append("<form id='f' class='a' style='animation-delay:60ms' action='https://orbit.start/s' method='get'><input class='q' id='q' name='q' placeholder='Поиск или адрес' autocomplete='off' enterkeyhint='search'></form>");
         h.append("<div class='g'>");
         String[][] sites = {{"Google", "https://www.google.com"}, {"YouTube", "https://www.youtube.com"},
