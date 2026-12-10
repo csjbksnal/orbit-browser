@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         sp = getSharedPreferences("s", MODE_PRIVATE);
         getWindow().setStatusBarColor(BG);
+        boostRefresh();
         getWindow().setNavigationBarColor(PANEL);
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
@@ -1413,10 +1414,17 @@ public class MainActivity extends Activity {
 
     void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
+    static final java.util.HashSet<String> AD_SET = new java.util.HashSet<>(java.util.Arrays.asList(ADH));
+
     boolean isAd(String host) {
         if (host == null) return false;
-        for (String a : ADH) if (host.equals(a) || host.endsWith("." + a)) return true;
-        return false;
+        String h = host;
+        while (true) {
+            if (AD_SET.contains(h)) return true;
+            int i = h.indexOf('.');
+            if (i < 0) return false;
+            h = h.substring(i + 1);
+        }
     }
 
     String nightJs(boolean on) {
@@ -1432,9 +1440,14 @@ public class MainActivity extends Activity {
         st.setBlockNetworkImage(eco);
         st.setLoadsImagesAutomatically(!eco);
         st.setTextZoom(sp.getInt("zoom", 100));
-        st.setUserAgentString(t.desktop ? DESK_UA : null);
-        st.setUseWideViewPort(t.desktop);
-        st.setLoadWithOverviewMode(t.desktop);
+        uaInit();
+        st.setUserAgentString(t.desktop ? deskUa : mobUa);
+        st.setUseWideViewPort(true);
+        st.setSupportZoom(true);
+        st.setBuiltInZoomControls(true);
+        st.setDisplayZoomControls(false);
+        st.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING);
+        st.setLoadWithOverviewMode(true);
     }
 
         void focusBar() {
@@ -2279,6 +2292,34 @@ public class MainActivity extends Activity {
         f.addView(navSearch, new FrameLayout.LayoutParams(-1, -1));
         f.addView(navHome, new FrameLayout.LayoutParams(-1, -1));
         return f;
+    }
+
+    
+    String mobUa, deskUa;
+
+    void uaInit() {
+        if (mobUa != null) return;
+        String d = WebSettings.getDefaultUserAgent(this);
+        mobUa = d.replace("; wv", "").replaceAll(" Version/\\d+\\.\\d+", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("Chrome/[\\d.]+").matcher(d);
+        String cv = m.find() ? m.group() : "Chrome/120.0.0.0";
+        deskUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " + cv + " Safari/537.36";
+    }
+
+    void boostRefresh() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        try {
+            android.view.Display dsp = getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode cm = dsp.getMode();
+            android.view.Display.Mode best = cm;
+            for (android.view.Display.Mode m : dsp.getSupportedModes()) {
+                if (m.getPhysicalWidth() == cm.getPhysicalWidth() && m.getPhysicalHeight() == cm.getPhysicalHeight()
+                        && m.getRefreshRate() > best.getRefreshRate()) best = m;
+            }
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = best.getModeId();
+            getWindow().setAttributes(lp);
+        } catch (Exception e) { }
     }
 
     String home() { return HOME[sp.getInt("eng", 0)]; }
