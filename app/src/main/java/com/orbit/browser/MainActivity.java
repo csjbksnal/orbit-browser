@@ -186,6 +186,17 @@ public class MainActivity extends Activity {
         GradientDrawable box = pill(0, 7);
         box.setStroke(dp(2), Color.WHITE);
         tabCount.setBackground(box);
+        tabCount.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int c) { }
+            public void onTextChanged(CharSequence x, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable x) {
+                tabCount.animate().cancel();
+                tabCount.setScaleX(1.4f);
+                tabCount.setScaleY(1.4f);
+                tabCount.animate().scaleX(1f).scaleY(1f).setDuration(300)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(2.5f)).start();
+            }
+        });
         holder.addView(tabCount, new LinearLayout.LayoutParams(dp(30), dp(30)));
         nav.addView(holder, new LinearLayout.LayoutParams(0, -1, 1f));
         nav.addView(icoBtn("menu", v -> menu()), new LinearLayout.LayoutParams(0, -1, 1f));
@@ -316,6 +327,7 @@ public class MainActivity extends Activity {
             }
             @Override
             public void onPageFinished(WebView v, String u) {
+                bhAdd(t, u, v.getTitle());
                 if (sp.getBoolean("night", false) && t.url != null && !t.url.isEmpty()) v.evaluateJavascript(nightJs(true), null);
                 String ti = v.getTitle();
                 if (ti != null && !ti.isEmpty()) t.title = ti;
@@ -327,7 +339,13 @@ public class MainActivity extends Activity {
                 if (p > 15 && t.url != null && !t.url.isEmpty() && sp.getBoolean("night", false)) v.evaluateJavascript(nightJs(true), null);
                 if (t != cur) return;
                 android.animation.ObjectAnimator.ofInt(pb, "progress", p).setDuration(200).start();
-                pb.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
+                if (p < 100) {
+                    pb.animate().cancel();
+                    pb.setAlpha(1f);
+                    pb.setVisibility(View.VISIBLE);
+                } else {
+                    pb.animate().alpha(0f).setDuration(350).withEndAction(() -> { pb.setVisibility(View.GONE); pb.setAlpha(1f); }).start();
+                }
             }
             @Override
             public void onReceivedTitle(WebView v, String ti) {
@@ -335,6 +353,7 @@ public class MainActivity extends Activity {
             }
         });
         t.web.addJavascriptInterface(new Bridge(t), "Orbit");
+        t.web.setOnLongClickListener(v -> longPress(t));
         t.web.setDownloadListener((u, ua, cd, mime, len) -> askDownload(u, ua, cd, mime, len, t.priv, null));
         tabs.add(t);
         return t;
@@ -482,6 +501,13 @@ public class MainActivity extends Activity {
         c.setPadding(dp(8), dp(6), dp(8), dp(8));
         c.setBackground(pill(t == cur ? 0xFF3A4668 : (t.priv ? PFIELD : FIELD), 18));
         c.setOnClickListener(v -> select(t));
+        c.setOnTouchListener((v, ev) -> {
+            int a = ev.getAction();
+            if (a == android.view.MotionEvent.ACTION_DOWN) v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start();
+            else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL)
+                v.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
+            return false;
+        });
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -893,11 +919,31 @@ public class MainActivity extends Activity {
     }
 
     void removeDl(final Dl d) {
-        d.row.animate().alpha(0f).translationX(dp(60)).setDuration(200).withEndAction(() -> {
-            dlList.removeView(d.row);
-            dls.remove(d);
-            updEmpty();
-            saveHist();
+        d.row.animate().alpha(0f).translationX(dp(60)).setDuration(180).withEndAction(() -> {
+            final View row = d.row;
+            final int h0 = row.getHeight();
+            android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(h0, 0);
+            va.setDuration(200);
+            va.addUpdateListener(a -> {
+                ViewGroup.LayoutParams lp = row.getLayoutParams();
+                lp.height = (int) a.getAnimatedValue();
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    float f = 1f - a.getAnimatedFraction();
+                    ((ViewGroup.MarginLayoutParams) lp).topMargin = (int) (dp(6) * f);
+                    ((ViewGroup.MarginLayoutParams) lp).bottomMargin = (int) (dp(6) * f);
+                }
+                row.setLayoutParams(lp);
+            });
+            va.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(android.animation.Animator an) {
+                    dlList.removeView(row);
+                    dls.remove(d);
+                    updEmpty();
+                    saveHist();
+                }
+            });
+            va.start();
         }).start();
     }
 
@@ -1597,7 +1643,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) { toast("Не удалось сделать снимок"); }
     }
 
-    android.app.Dialog sheet(View content) {
+    android.app.Dialog sheet(final View content) {
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         ScrollView sv = new ScrollView(this);
@@ -1615,6 +1661,7 @@ public class MainActivity extends Activity {
         w.setGravity(Gravity.BOTTOM);
         w.setWindowAnimations(android.R.style.Animation_InputMethod);
         if (cur != null && cur.priv) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        d.setOnShowListener(x -> { if (content instanceof ViewGroup) cascade((ViewGroup) content, 14); });
         return d;
     }
 
@@ -1729,12 +1776,14 @@ public class MainActivity extends Activity {
         two.addView(chipBtn("bookmark", "Закладки", v -> { dlg.dismiss(); bookmarksDialog(); }), a1);
         two.addView(chipBtn("download", "Загрузки", v -> { dlg.dismiss(); showDownloads(); }), a2);
         box.addView(two);
+        box.addView(mrow("history", "История", null, v -> { dlg.dismiss(); historyDialog(); }));
         box.addView(mrow("private", "Новая приватная вкладка", null, v -> { dlg.dismiss(); newTabAndShow(true); }));
         box.addView(mrow("cookie", "Куки", null, v -> { dlg.dismiss(); cookieDialog(); }));
         box.addView(mrow("globe", "Поисковик", gray(ENG[sp.getInt("eng", 0)]), v -> { dlg.dismiss(); engineDialog(); }));
         box.addView(mrow("trash", "Очистить все данные", null, v -> {
             dlg.dismiss();
             wipe();
+            bhClear();
             sp.edit().remove("recent").apply();
             toast("Очищено");
         }));
@@ -2002,6 +2051,14 @@ public class MainActivity extends Activity {
                 case "up": poly(c, k, 6, 15, 12, 9, 18, 15); break;
                 case "down": poly(c, k, 6, 9, 12, 15, 18, 9); break;
                 case "folder": poly(c, k, 3, 6, 9, 6, 11, 9, 21, 9, 21, 19, 3, 19, 3, 6); break;
+                case "history":
+                    c.drawCircle(12 * k, 12 * k, 8 * k, p);
+                    poly(c, k, 12, 7, 12, 12, 15.5f, 14);
+                    break;
+                case "copy":
+                    c.drawRoundRect(new android.graphics.RectF(8 * k, 8 * k, 19 * k, 19 * k), 2 * k, 2 * k, p);
+                    poly(c, k, 5, 15, 5, 5, 15, 5, 15, 8);
+                    break;
                 case "home":
                     poly(c, k, 3.5f, 11, 12, 4, 20.5f, 11);
                     poly(c, k, 6, 9.5f, 6, 20, 10, 20, 10, 14.5f, 14, 14.5f, 14, 20, 18, 20, 18, 9.5f);
@@ -2018,6 +2075,17 @@ public class MainActivity extends Activity {
         android.util.TypedValue tv = new android.util.TypedValue();
         getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
         i.setBackgroundResource(tv.resourceId);
+        i.setOnTouchListener((v, ev) -> {
+            int a = ev.getAction();
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.82f).scaleY(0.82f).setDuration(80).start();
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(3f)).start();
+            }
+            return false;
+        });
         return i;
     }
 
@@ -2063,7 +2131,7 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    android.app.Dialog popup(View content) {
+    android.app.Dialog popup(final View content) {
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         final ScrollView sv = new ScrollView(this);
@@ -2086,8 +2154,11 @@ public class MainActivity extends Activity {
         sv.setAlpha(0f);
         sv.setScaleX(0.86f);
         sv.setScaleY(0.86f);
-        d.setOnShowListener(x -> sv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190)
-                .setInterpolator(new DecelerateInterpolator(1.5f)).start());
+        d.setOnShowListener(x -> {
+            sv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200)
+                    .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+            if (content instanceof ViewGroup) cascade((ViewGroup) content, 14);
+        });
         return d;
     }
 
@@ -2320,6 +2391,264 @@ public class MainActivity extends Activity {
             lp.preferredDisplayModeId = best.getModeId();
             getWindow().setAttributes(lp);
         } catch (Exception e) { }
+    }
+
+    
+    ArrayList<String[]> bhList;
+
+    void cascade(final ViewGroup g, int max) {
+        for (int i = 0; i < g.getChildCount() && i < max; i++) {
+            View c = g.getChildAt(i);
+            c.setAlpha(0f);
+            c.setTranslationY(dp(16));
+            c.animate().alpha(1f).translationY(0).setStartDelay(60L + 30L * i).setDuration(260)
+                    .setInterpolator(new DecelerateInterpolator(1.6f)).start();
+        }
+    }
+
+    void bhLoad() {
+        if (bhList != null) return;
+        bhList = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(sp.getString("bh", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                bhList.add(new String[]{o.optString("t"), o.getString("u"), String.valueOf(o.optLong("d"))});
+            }
+        } catch (Exception ex) { }
+    }
+
+    void bhSave() {
+        try {
+            JSONArray a = new JSONArray();
+            for (String[] x : bhList) {
+                JSONObject o = new JSONObject();
+                o.put("t", x[0]);
+                o.put("u", x[1]);
+                o.put("d", Long.parseLong(x[2]));
+                a.put(o);
+            }
+            sp.edit().putString("bh", a.toString()).apply();
+        } catch (Exception ex) { }
+    }
+
+    void bhClear() {
+        bhLoad();
+        bhList.clear();
+        bhSave();
+    }
+
+    void bhAdd(Tab t, String u, String title) {
+        if (t == null || t.priv || u == null) return;
+        if (!(u.startsWith("http://") || u.startsWith("https://")) || u.contains("orbit.start")) return;
+        bhLoad();
+        String ti = title == null ? "" : title;
+        String now = String.valueOf(System.currentTimeMillis());
+        if (!bhList.isEmpty() && bhList.get(0)[1].equals(u)) {
+            bhList.get(0)[2] = now;
+            if (!ti.isEmpty()) bhList.get(0)[0] = ti;
+        } else {
+            bhList.add(0, new String[]{ti, u, now});
+            while (bhList.size() > 300) bhList.remove(bhList.size() - 1);
+        }
+        bhSave();
+    }
+
+    String dayLabel(long t) {
+        if (android.text.format.DateUtils.isToday(t)) return "Сегодня";
+        if (android.text.format.DateUtils.isToday(t + 86400000L)) return "Вчера";
+        return new java.text.SimpleDateFormat("d MMMM yyyy", new java.util.Locale("ru")).format(new java.util.Date(t));
+    }
+
+    void historyDialog() {
+        bhLoad();
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog d = sheet(box);
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        final LinearLayout lst = new LinearLayout(this);
+        lst.setOrientation(LinearLayout.VERTICAL);
+        final EditText q = new EditText(this);
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(8), 0, dp(4), dp(10));
+        TextView ti = new TextView(this);
+        ti.setText("История");
+        ti.setTextColor(Color.WHITE);
+        ti.setTextSize(20);
+        head.addView(ti, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView clr = new TextView(this);
+        clr.setText("Очистить");
+        clr.setTextColor(ACC);
+        clr.setTextSize(15);
+        clr.setPadding(dp(12), dp(8), dp(12), dp(8));
+        clr.setOnClickListener(v -> {
+            bhClear();
+            bhFill(lst, q.getText().toString(), d);
+            toast("История очищена");
+        });
+        head.addView(clr);
+        box.addView(head);
+        q.setSingleLine(true);
+        q.setHint("Поиск по истории");
+        q.setHintTextColor(0xFF8A8FA3);
+        q.setTextColor(Color.WHITE);
+        q.setTextSize(15);
+        q.setBackground(pill(cur != null && cur.priv ? PFIELD : FIELD, 22));
+        q.setPadding(dp(16), dp(10), dp(16), dp(10));
+        q.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int c) { }
+            public void onTextChanged(CharSequence x, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable x) { bhFill(lst, x.toString(), d); }
+        });
+        LinearLayout.LayoutParams ql = new LinearLayout.LayoutParams(-1, -2);
+        ql.bottomMargin = dp(8);
+        box.addView(q, ql);
+        box.addView(lst);
+        bhFill(lst, "", d);
+        d.show();
+    }
+
+    void bhFill(LinearLayout lst, String query, android.app.Dialog d) {
+        lst.removeAllViews();
+        String ql = query.trim().toLowerCase();
+        int shown = 0;
+        String last = null;
+        for (String[] e : new ArrayList<>(bhList)) {
+            if (!ql.isEmpty() && !e[0].toLowerCase().contains(ql) && !e[1].toLowerCase().contains(ql)) continue;
+            if (shown >= 120) break;
+            long tm = 0;
+            try { tm = Long.parseLong(e[2]); } catch (Exception ex) { }
+            String lb = dayLabel(tm);
+            if (!lb.equals(last)) {
+                TextView h = gray(lb);
+                h.setTextSize(13);
+                h.setPadding(dp(10), dp(14), 0, dp(4));
+                lst.addView(h);
+                last = lb;
+            }
+            lst.addView(bhRow(e, tm, d));
+            shown++;
+        }
+        if (shown == 0) {
+            TextView em = gray(bhList.isEmpty() ? "История пока пуста" : "Ничего не найдено");
+            em.setGravity(Gravity.CENTER);
+            em.setPadding(0, dp(30), 0, dp(30));
+            lst.addView(em);
+        }
+    }
+
+    View bhRow(final String[] e, long tm, final android.app.Dialog d) {
+        final LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(8), dp(9), dp(4), dp(9));
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
+        r.setBackgroundResource(tv.resourceId);
+        String host = label(e[1]);
+        if (host.isEmpty()) host = e[1];
+        String title = e[0].isEmpty() ? host : e[0];
+        TextView ic = new TextView(this);
+        ic.setText(host.isEmpty() ? "?" : host.substring(0, 1).toUpperCase());
+        ic.setGravity(Gravity.CENTER);
+        ic.setTextColor(Color.WHITE);
+        ic.setTextSize(15);
+        ic.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(Color.HSVToColor(new float[]{Math.abs(host.hashCode() % 360), 0.5f, 0.55f}));
+        ic.setBackground(g);
+        r.addView(ic, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        TextView t1 = new TextView(this);
+        t1.setText(title);
+        t1.setTextColor(Color.WHITE);
+        t1.setTextSize(15);
+        t1.setSingleLine(true);
+        t1.setEllipsize(TextUtils.TruncateAt.END);
+        tx.addView(t1);
+        TextView t2 = gray(host + "  ·  " + new java.text.SimpleDateFormat("HH:mm", new java.util.Locale("ru")).format(new java.util.Date(tm)));
+        t2.setTextSize(12);
+        t2.setSingleLine(true);
+        t2.setEllipsize(TextUtils.TruncateAt.END);
+        tx.addView(t2);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -2, 1f);
+        tl.leftMargin = dp(12);
+        tl.rightMargin = dp(6);
+        r.addView(tx, tl);
+        Ico x = mini("close", 0xFF8A8FA3, 40);
+        x.fill = 0.45f;
+        x.setOnClickListener(v -> {
+            bhList.remove(e);
+            bhSave();
+            r.animate().alpha(0f).translationX(dp(40)).setDuration(170).withEndAction(() -> {
+                ViewGroup pg = (ViewGroup) r.getParent();
+                if (pg != null) pg.removeView(r);
+            }).start();
+        });
+        r.addView(x, new LinearLayout.LayoutParams(-2, -2));
+        r.setOnClickListener(v -> { d.dismiss(); cur.web.loadUrl(e[1]); });
+        return r;
+    }
+
+    boolean longPress(final Tab t) {
+        WebView.HitTestResult h = t.web.getHitTestResult();
+        if (h == null) return false;
+        int ty = h.getType();
+        String ex = h.getExtra();
+        if (ex == null || !(ex.startsWith("http://") || ex.startsWith("https://"))) return false;
+        boolean link = ty == WebView.HitTestResult.SRC_ANCHOR_TYPE || ty == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE;
+        boolean img = ty == WebView.HitTestResult.IMAGE_TYPE;
+        if (!link && !img) return false;
+        t.web.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        linkSheet(ex, t, img);
+        return true;
+    }
+
+    void linkSheet(final String url, final Tab t, final boolean img) {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog dlg = sheet(box);
+        TextView hd = gray(url);
+        hd.setSingleLine(true);
+        hd.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        hd.setPadding(dp(10), 0, dp(10), dp(10));
+        box.addView(hd);
+        if (!img) {
+            box.addView(mrow("plus", "Открыть в новой вкладке", null, v -> {
+                dlg.dismiss();
+                Tab n = createTab(t.priv);
+                select(n);
+                n.web.loadUrl(url);
+            }));
+            if (!t.priv) {
+                box.addView(mrow("private", "Открыть в приватной вкладке", null, v -> {
+                    dlg.dismiss();
+                    Tab n = createTab(true);
+                    select(n);
+                    n.web.loadUrl(url);
+                }));
+            }
+        }
+        box.addView(mrow("copy", "Копировать ссылку", null, v -> {
+            dlg.dismiss();
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("url", url));
+            toast("Скопировано");
+        }));
+        box.addView(mrow("share", "Поделиться", null, v -> {
+            dlg.dismiss();
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TEXT, url);
+            startActivity(Intent.createChooser(i, "Поделиться"));
+        }));
+        box.addView(mrow("download", img ? "Скачать изображение" : "Скачать по ссылке", null, v -> {
+            dlg.dismiss();
+            askDownload(url, t.web.getSettings().getUserAgentString(), null, null, -1, t.priv, null);
+        }));
+        dlg.show();
     }
 
     String home() { return HOME[sp.getInt("eng", 0)]; }
